@@ -58,18 +58,18 @@ function ContactOpenPanel() {
 
           return (
             <a
-              aria-label={action.value}
+              aria-label={`${action.label} ${action.value}`}
               className="modal-contact-action"
               href={action.href}
               key={action.href}
               rel={isExternal ? "noreferrer" : undefined}
               target={isExternal ? "_blank" : undefined}
             >
-              <span className="modal-contact-action-comment" aria-hidden="true">
-                {action.value}
-              </span>
               <span className="modal-contact-action-label">
                 [ {action.label} ]
+              </span>
+              <span className="modal-contact-action-comment">
+                {action.value}
               </span>
             </a>
           );

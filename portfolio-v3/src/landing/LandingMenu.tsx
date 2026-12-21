@@ -8,6 +8,7 @@ import {
   setLandingMenuFocus,
   useHas3dMenuFailed,
   useIs3dMenuShowing,
+  useLandingMenuCovered,
 } from "./landing-menu-store";
 import "./landing-menu.css";
 
@@ -37,6 +38,7 @@ export default function LandingMenu() {
   const { isInitialRevealComplete } = useBackgroundMode();
   const { isOpen, openSection } = useModalController();
   const is3dMenuShowing = useIs3dMenuShowing();
+  const covered = useLandingMenuCovered();
   const has3dMenuFailed = useHas3dMenuFailed();
   const [hasGraceElapsed, setHasGraceElapsed] = useState(false);
   const buttonRefs = useRef<Partial<Record<ModalSectionKey, HTMLElement>>>({});
@@ -115,6 +117,7 @@ export default function LandingMenu() {
 
   const isShownOnScreen =
     isInitialRevealComplete &&
+    !covered &&
     !is3dMenuShowing &&
     (has3dMenuFailed || hasGraceElapsed);
 

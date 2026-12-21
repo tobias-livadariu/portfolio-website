@@ -1,4 +1,12 @@
-import { Suspense, lazy, memo, useCallback, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
 import publicPath from "../../utility/public-path";
 import ModalHeader from "../components/ModalHeader";
@@ -31,19 +39,50 @@ const ResumePdfViewer = lazy(preloadResumePdfViewer);
 
 function ProgressiveResumePdfViewer({ src }: { src: string }) {
   const { isOpen } = useModalController();
-  const [isPdfReady, setIsPdfReady] = useState(false);
-  const handlePdfReady = useCallback(() => setIsPdfReady(true), []);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"poster" | "loading" | "ready">(
+    "poster",
+  );
+  const handlePdfReady = useCallback(() => setStatus("ready"), []);
+
+  // Opening About shouldn't start a PDF worker. Keep the SVG during quick
+  // trips past the résumé, then retain the viewer until the documents close.
+  useEffect(() => {
+    const preview = previewRef.current;
+    if (!isOpen || !preview) return;
+
+    let timer: number | undefined;
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            window.clearTimeout(timer);
+            if (entry.isIntersecting) {
+              timer = window.setTimeout(() => {
+                observer?.disconnect();
+                setStatus("loading");
+              }, 160);
+            }
+          });
+    observer?.observe(preview);
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+      setStatus("poster");
+    };
+  }, [isOpen]);
 
   return (
-    <div className="modal-resume-pdf-deferred">
+    <div className="modal-resume-pdf-deferred" ref={previewRef}>
       <img
         alt=""
         aria-hidden="true"
         className="modal-resume-svg-poster"
-        data-pdf-ready={isPdfReady ? "true" : undefined}
+        data-pdf-ready={status === "ready" ? "true" : undefined}
         src={publicPath("/resume.svg")}
       />
-      {isOpen ? (
+      {isOpen &&
+      (status !== "poster" || typeof IntersectionObserver === "undefined") ? (
         <Suspense fallback={null}>
           <ResumePdfViewer onReady={handlePdfReady} src={src} />
         </Suspense>
@@ -62,19 +101,19 @@ function ResumeOpenPanel() {
         } as CSSProperties
       }
     >
+      <div className="modal-action-row">
+        <a href={publicPath("/resume.pdf")} rel="noreferrer" target="_blank">
+          [ OPEN PDF ]
+        </a>
+        <a href={DOWNLOAD_SRC}>[ DOWNLOAD PDF ]</a>
+        <a href={OPEN_SRC} rel="noreferrer" target="_blank">
+          [ OPEN IN GOOGLE DRIVE ]
+        </a>
+      </div>
       <div className="modal-resume-shell">
         <div className="modal-resume-document">
           <ProgressiveResumePdfViewer src={publicPath("/resume.pdf")} />
         </div>
-      </div>
-      <div className="modal-action-row">
-        <a href={OPEN_SRC} rel="noreferrer" target="_blank">
-          [ OPEN IN GOOGLE DRIVE ]
-        </a>
-        <a href={DOWNLOAD_SRC}>[ DOWNLOAD PDF ]</a>
-        <a href={publicPath("/resume.pdf")} rel="noreferrer" target="_blank">
-          [ VIEW LOCAL FALLBACK ]
-        </a>
       </div>
     </div>
   );

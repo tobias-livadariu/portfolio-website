@@ -403,6 +403,45 @@ test("modal document opens from scroll and supports section navigation", async (
   await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 10_000 });
 });
 
+test("keyboard navigation follows the file and progress tracks its scrollable range", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitForStartupReveal(page);
+  const stack = page.locator(".modal-scroll-stack");
+  await expect(stack).toHaveAttribute("inert", "");
+
+  await page.keyboard.press("PageDown");
+  const about = page.locator(".modal-panel").first();
+  await expect(about.locator('[aria-current="page"]')).toBeFocused();
+  await expect(about.locator(".modal-render-menu")).toHaveAttribute(
+    "data-motion",
+    "idle",
+  );
+  await expect(page.locator(".modal-resume-pdf-viewer")).toHaveCount(0);
+
+  await about.getByRole("button", { name: "PORTFOLIO" }).press("Enter");
+  const portfolio = page.locator(".modal-panel").nth(2);
+  const meter = portfolio.locator(".modal-file-progress");
+  await expect(portfolio.locator('[aria-current="page"]')).toBeFocused();
+  await expect(meter).toHaveText("Top");
+
+  const scrollFile = (fraction: number) =>
+    portfolio.locator(".modal-panel-frame").evaluate((frame, fraction) => {
+      const root = frame.closest(".modal-scroll-root")!;
+      const bounds = frame.getBoundingClientRect();
+      root.scrollTop +=
+        bounds.top + (bounds.height - root.clientHeight) * fraction;
+    }, fraction);
+  await scrollFile(0.5);
+  await expect(meter).toHaveText(/^(49|50)%$/);
+  await scrollFile(1);
+  await expect(meter).toHaveText("Bot");
+  await page.keyboard.press("q");
+  await expect(stack).toHaveAttribute("inert", "");
+});
+
 test("modal reveal scrolls continuously and closes from keyboard or backdrop", async ({
   page,
 }) => {

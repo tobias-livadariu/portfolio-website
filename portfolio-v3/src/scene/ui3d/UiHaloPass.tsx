@@ -30,6 +30,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import { useBackgroundMode } from "../../background/background-mode-core";
+import { useLandingMenuCovered } from "../../landing/landing-menu-store";
 import { UI_HALO, UI_HALO_MODE_TUNING } from "./main-menu.constants";
 import AsciiPass from "../postprocessing/AsciiPass";
 
@@ -625,6 +626,7 @@ class UiHaloCompositePass extends Pass {
 export default function UiHaloPass() {
   const { gl, scene, camera, size } = useThree();
   const { visualMode } = useBackgroundMode();
+  const covered = useLandingMenuCovered();
   const composerRef = useRef<EffectComposer | null>(null);
   const haloPassRef = useRef<UiHaloCompositePass | null>(null);
   const maskTargetsRef = useRef<Object3D[]>([]);
@@ -689,12 +691,16 @@ export default function UiHaloPass() {
 
   useFrame((_, delta) => {
     const composer = composerRef.current;
+    const haloPass = haloPassRef.current;
 
-    if (!composer) {
+    if (!composer || !haloPass) {
       return;
     }
 
-    const root = scene.getObjectByName(UI_HALO.rootName);
+    // The scene pass already excludes the menu. Skip its mask, full-screen
+    // composite and lettering together while a document covers the landing.
+    haloPass.enabled = !covered;
+    const root = !covered && scene.getObjectByName(UI_HALO.rootName);
 
     if (root) {
       collectMaskTargets(root, maskTargetsRef.current);

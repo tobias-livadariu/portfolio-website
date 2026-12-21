@@ -10,6 +10,8 @@ interface LandingMenuState {
   /* The menu entry that currently has keyboard focus. The 3D menu lights
      that entry the same way it does under the mouse. */
   focusedSection: ModalSectionKey | null;
+  // The documents have reached the top, leaving only the sky in the margins.
+  covered: boolean;
   // True once the 3D menu has been drawn on screen.
   is3dMenuPainted: boolean;
   // True when the 3D menu failed to load and was dropped from the scene.
@@ -18,6 +20,7 @@ interface LandingMenuState {
 
 let state: LandingMenuState = {
   focusedSection: null,
+  covered: false,
   is3dMenuPainted: false,
   has3dMenuFailed: false,
 };
@@ -28,6 +31,7 @@ function update(changes: Partial<LandingMenuState>) {
 
   if (
     next.focusedSection === state.focusedSection &&
+    next.covered === state.covered &&
     next.is3dMenuPainted === state.is3dMenuPainted &&
     next.has3dMenuFailed === state.has3dMenuFailed
   ) {
@@ -50,8 +54,16 @@ export function setLandingMenuFocus(section: ModalSectionKey | null) {
   update({ focusedSection: section });
 }
 
+export function setLandingMenuCovered(covered: boolean) {
+  if (covered !== state.covered) update({ covered });
+}
+
+export function useLandingMenuCovered() {
+  return useSyncExternalStore(subscribe, () => state.covered);
+}
+
 export function markLandingMenuPainted() {
-  update({ is3dMenuPainted: true });
+  if (!state.is3dMenuPainted) update({ is3dMenuPainted: true });
 }
 
 export function markLandingMenuFailed() {

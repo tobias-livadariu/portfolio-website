@@ -53,7 +53,7 @@ function ModalHeader({
         minGapCh={dividerMinGapCh}
         minSideMarginCh={dividerMinSideMarginCh}
       />
-      <div className="modal-section-title-row">
+      <div className="modal-section-title-row" aria-hidden="true">
         <AsciiImage
           className="modal-header-sprite"
           profile={STATIC_ASCII_PROFILES.modalHeaderPlanet}
