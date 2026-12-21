@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   AnnotationLayer,
   GlobalWorkerOptions,
@@ -8,7 +8,6 @@ import {
 import type {
   PDFDocumentLoadingTask,
   PDFDocumentProxy,
-  RenderTask,
 } from "pdfjs-dist/types/src/display/api";
 import PdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import ResumeLinkService from "./resume-link-service";
@@ -18,16 +17,10 @@ import "./pdf-layers.css";
 
 GlobalWorkerOptions.workerSrc = PdfWorkerUrl;
 
-interface Props {
-  onReady: () => void;
-  src: string;
-}
-
-type Status = "loading" | "ready" | "error";
-
-function ResumePdfViewer({ onReady, src }: Props) {
+// The SVG is the only visible page. PDF.js supplies selectable text and
+// links, so starting the worker or resizing never replaces the artwork.
+function ResumePdfViewer({ src }: { src: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<Status>("loading");
 
   useEffect(() => {
     const container = containerRef.current;
@@ -38,7 +31,6 @@ function ResumePdfViewer({ onReady, src }: Props) {
     let cancelled = false;
     let loadingTask: PDFDocumentLoadingTask | null = null;
     let pdf: PDFDocumentProxy | null = null;
-    let activeTasks: RenderTask[] = [];
     let lastRenderedWidth = 0;
     let isRendering = false;
     let pendingRender = false;
@@ -57,7 +49,7 @@ function ResumePdfViewer({ onReady, src }: Props) {
       isRendering = true;
 
       try {
-        const targetWidth = container.clientWidth;
+        const targetWidth = container.getBoundingClientRect().width;
         if (targetWidth <= 0 || targetWidth === lastRenderedWidth) {
           return;
         }
@@ -68,11 +60,7 @@ function ResumePdfViewer({ onReady, src }: Props) {
           if (cancelled) return;
         }
 
-        activeTasks.forEach((task) => task.cancel());
-        activeTasks = [];
         container.replaceChildren();
-
-        const dpr = window.devicePixelRatio || 1;
 
         for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
           const page = await pdf.getPage(pageNumber);
@@ -99,33 +87,6 @@ function ResumePdfViewer({ onReady, src }: Props) {
           pageEl.style.setProperty("--scale-round-x", "1px");
           pageEl.style.setProperty("--scale-round-y", "1px");
           container.appendChild(pageEl);
-
-          const canvas = document.createElement("canvas");
-          canvas.className = "modal-resume-pdf-canvas";
-          canvas.width = Math.round(viewport.width * dpr);
-          canvas.height = Math.round(viewport.height * dpr);
-          canvas.style.width = `${viewport.width}px`;
-          canvas.style.height = `${viewport.height}px`;
-          pageEl.appendChild(canvas);
-
-          const renderTask = page.render({
-            canvas,
-            viewport,
-            transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-          });
-          activeTasks.push(renderTask);
-
-          try {
-            await renderTask.promise;
-          } catch (err) {
-            if (
-              (err as { name?: string })?.name === "RenderingCancelledException"
-            ) {
-              return;
-            }
-            throw err;
-          }
-          if (cancelled) return;
 
           const textLayerDiv = document.createElement("div");
           textLayerDiv.className = "textLayer";
@@ -172,14 +133,9 @@ function ResumePdfViewer({ onReady, src }: Props) {
         }
 
         lastRenderedWidth = targetWidth;
-        if (!cancelled) {
-          setStatus("ready");
-          onReady();
-        }
       } catch (err) {
         if (!cancelled) {
-          console.error("Resume PDF render failed:", err);
-          setStatus("error");
+          console.error("Could not load résumé selection and links:", err);
         }
       } finally {
         isRendering = false;
@@ -210,23 +166,13 @@ function ResumePdfViewer({ onReady, src }: Props) {
 
     return () => {
       cancelled = true;
-      activeTasks.forEach((task) => task.cancel());
       observer?.disconnect();
       window.removeEventListener("resize", handleResize);
       void loadingTask?.destroy();
     };
-  }, [onReady, src]);
+  }, [src]);
 
-  return (
-    <div className="modal-resume-pdf-viewer">
-      <div className="modal-resume-pdf-pages" ref={containerRef} />
-      {status === "error" && (
-        <div className="modal-resume-pdf-status modal-resume-pdf-status-error">
-          Could not render resume PDF.
-        </div>
-      )}
-    </div>
-  );
+  return <div className="modal-resume-pdf-viewer" ref={containerRef} />;
 }
 
 export default memo(ResumePdfViewer);

@@ -1,13 +1,4 @@
-import {
-  Suspense,
-  lazy,
-  memo,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import type { CSSProperties } from "react";
+import { Suspense, lazy, memo, useEffect, useRef, useState } from "react";
 import publicPath from "../../utility/public-path";
 import ModalHeader from "../components/ModalHeader";
 import Terminal from "../components/Terminal";
@@ -17,7 +8,6 @@ import {
   RESUME_ASCII_TITLE_PIECES,
   RESUME_DIVIDER,
   RESUME_DRIVE_ID,
-  RESUME_PREVIEW_MARGIN,
   RESUME_SPRITE,
   RESUME_TERMINAL_CONTEXT,
 } from "./resume.constants";
@@ -40,16 +30,14 @@ const ResumePdfViewer = lazy(preloadResumePdfViewer);
 function ProgressiveResumePdfViewer({ src }: { src: string }) {
   const { isOpen } = useModalController();
   const previewRef = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<"poster" | "loading" | "ready">(
-    "poster",
-  );
-  const handlePdfReady = useCallback(() => setStatus("ready"), []);
+  const [loadLayers, setLoadLayers] = useState(false);
+  const [artworkFailed, setArtworkFailed] = useState(false);
 
   // Opening About shouldn't start a PDF worker. Keep the SVG during quick
   // trips past the résumé, then retain the viewer until the documents close.
   useEffect(() => {
     const preview = previewRef.current;
-    if (!isOpen || !preview) return;
+    if (!isOpen || !preview || artworkFailed) return;
 
     let timer: number | undefined;
     const observer =
@@ -60,7 +48,7 @@ function ProgressiveResumePdfViewer({ src }: { src: string }) {
             if (entry.isIntersecting) {
               timer = window.setTimeout(() => {
                 observer?.disconnect();
-                setStatus("loading");
+                setLoadLayers(true);
               }, 160);
             }
           });
@@ -68,23 +56,26 @@ function ProgressiveResumePdfViewer({ src }: { src: string }) {
     return () => {
       window.clearTimeout(timer);
       observer?.disconnect();
-      setStatus("poster");
+      setLoadLayers(false);
     };
-  }, [isOpen]);
+  }, [isOpen, artworkFailed]);
+
+  // If the artwork is missing, keep the PDF actions without invisible links.
+  if (artworkFailed) return null;
 
   return (
-    <div className="modal-resume-pdf-deferred" ref={previewRef}>
-      <img
-        alt=""
-        aria-hidden="true"
-        className="modal-resume-svg-poster"
-        data-pdf-ready={status === "ready" ? "true" : undefined}
-        src={publicPath("/resume.svg")}
-      />
-      {isOpen &&
-      (status !== "poster" || typeof IntersectionObserver === "undefined") ? (
+    <div className="modal-resume-document" ref={previewRef}>
+      <div className="modal-resume-svg" aria-hidden="true">
+        <img
+          alt=""
+          crossOrigin="anonymous"
+          onError={() => setArtworkFailed(true)}
+          src={publicPath("/resume.svg")}
+        />
+      </div>
+      {isOpen && (loadLayers || typeof IntersectionObserver === "undefined") ? (
         <Suspense fallback={null}>
-          <ResumePdfViewer onReady={handlePdfReady} src={src} />
+          <ResumePdfViewer src={src} />
         </Suspense>
       ) : null}
     </div>
@@ -93,14 +84,7 @@ function ProgressiveResumePdfViewer({ src }: { src: string }) {
 
 function ResumeOpenPanel() {
   return (
-    <div
-      className="modal-open-panel modal-resume-viewer"
-      style={
-        {
-          "--modal-resume-preview-margin": RESUME_PREVIEW_MARGIN,
-        } as CSSProperties
-      }
-    >
+    <div className="modal-open-panel modal-resume-viewer">
       <div className="modal-action-row">
         <a href={publicPath("/resume.pdf")} rel="noreferrer" target="_blank">
           [ OPEN PDF ]
@@ -110,11 +94,7 @@ function ResumeOpenPanel() {
           [ OPEN IN GOOGLE DRIVE ]
         </a>
       </div>
-      <div className="modal-resume-shell">
-        <div className="modal-resume-document">
-          <ProgressiveResumePdfViewer src={publicPath("/resume.pdf")} />
-        </div>
-      </div>
+      <ProgressiveResumePdfViewer src={publicPath("/resume.pdf")} />
     </div>
   );
 }

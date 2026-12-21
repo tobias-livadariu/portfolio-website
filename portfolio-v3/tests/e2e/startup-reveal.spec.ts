@@ -213,7 +213,7 @@ test("startup does not fetch or instantiate off-screen document renderers", asyn
 
   /* The generated SVG keeps the complete document structurally and visually
      present before opening a modal admits PDF.js. */
-  const poster = page.locator(".modal-resume-svg-poster");
+  const poster = page.locator(".modal-resume-svg");
   await expect(poster).toBeAttached();
   const bounds = await poster.boundingBox();
 

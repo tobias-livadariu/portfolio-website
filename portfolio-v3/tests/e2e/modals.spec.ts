@@ -303,7 +303,9 @@ test("modal document opens from scroll and supports section navigation", async (
   await page.keyboard.press("PageDown");
   await expect(activePanel).toContainText("File: resume.modal");
   await expect(page.getByRole("link", { name: "DOWNLOAD PDF" })).toBeVisible();
-  await expect(page.locator(".modal-resume-pdf-canvas")).toBeVisible({
+  await expect(
+    page.locator(".modal-resume-pdf-page .textLayer").first(),
+  ).toBeVisible({
     timeout: 20_000,
   });
 
@@ -426,6 +428,15 @@ test("keyboard navigation follows the file and progress tracks its scrollable ra
   const meter = portfolio.locator(".modal-file-progress");
   await expect(portfolio.locator('[aria-current="page"]')).toBeFocused();
   await expect(meter).toHaveText("Top");
+
+  // Adjacent sticky headers can appear together at a file boundary.
+  const positions = await stack
+    .locator(".modal-file-progress")
+    .evaluateAll((labels) =>
+      labels.map((label) => label.getBoundingClientRect().left),
+    );
+  expect(positions).toHaveLength(4);
+  expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
 
   const scrollFile = (fraction: number) =>
     portfolio.locator(".modal-panel-frame").evaluate((frame, fraction) => {

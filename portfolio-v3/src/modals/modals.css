@@ -196,18 +196,20 @@
   grid-area: 1 / 1;
   justify-self: start;
   z-index: 1;
+  display: flex;
+  gap: 1.25ch;
+  align-items: center;
   white-space: nowrap;
 }
 
-.modal-file-progress:not(:empty) {
-  display: inline-block;
-  margin-left: 1.5ch;
-  padding-inline: 1ch;
-  min-width: 3ch;
+/* Put the fixed-width readout first so it stays close to every filename. */
+.modal-file-progress {
+  flex: 0 0 3ch;
+  padding-inline: 0.85ch;
   background: var(--dragon-cyan);
   color: var(--dragon-bg);
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 1.35;
   text-align: center;
 }
 
@@ -1165,99 +1167,49 @@
 .modal-resume-viewer {
   display: flex;
   flex-direction: column;
-  gap: 0.8rem;
+  gap: 1.75ch;
   width: 100%;
-}
-
-.modal-resume-shell {
-  position: relative;
-  width: 100%;
-  padding: var(--modal-resume-preview-margin);
-  overflow: hidden;
-  box-sizing: border-box;
-  border: 1px solid var(--dragon-border-bright);
-  background: var(--dragon-bg-alt);
 }
 
 .modal-resume-document {
   position: relative;
-  width: 100%;
   overflow: hidden;
-  background: var(--dragon-bg);
-  box-shadow: 0 0 0 1px rgb(197 201 197 / 0.14);
+  border: 1px solid var(--dragon-border-bright);
+  background: var(--dragon-bg-alt);
   line-height: 0;
 }
 
-.modal-resume-image {
+/* The generated SVG sets the natural height, including multi-page résumés.
+   The glyphs on the transparent page mask the terminal's foreground color.
+   Older browsers can still show the inverted image. */
+.modal-resume-svg img {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: auto 612 / 792;
+  filter: invert(1);
+}
+
+@supports (mask-image: url("")) {
+  .modal-resume-svg {
+    background: var(--dragon-fg-bright);
+    mask: url("/resume.svg") center / 100% 100% no-repeat;
+  }
+
+  .modal-resume-svg img {
+    visibility: hidden;
+    filter: none;
+  }
 }
 
 .modal-resume-pdf-viewer {
   position: absolute;
   inset: 0;
-  width: 100%;
-  /* Restore baseline line-height (the parent zeroes it for image rendering). */
   line-height: normal;
-}
-
-.modal-resume-pdf-deferred {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 612 / 792;
-  line-height: 0;
-}
-
-.modal-resume-svg-poster {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.modal-resume-svg-poster {
-  opacity: 1;
-  transition:
-    opacity var(--modal-poster-fade-duration) ease-out,
-    visibility 0s linear var(--modal-poster-fade-duration);
-}
-
-.modal-resume-svg-poster[data-pdf-ready="true"] {
-  visibility: hidden;
-  opacity: 0;
-}
-
-.modal-resume-pdf-pages {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: 100%;
 }
 
 .modal-resume-pdf-page {
   position: relative;
-  align-self: center;
-  width: 100%;
-  background: var(--dragon-bg);
-}
-
-/* Both preview surfaces are black ink on white paper. Map the two
-   together so the page stays dark while the selectable PDF takes over. */
-.modal-resume-svg-poster,
-.modal-resume-pdf-canvas {
-  background: white;
-  filter: invert(1) contrast(0.8) brightness(0.94) sepia(0.1);
-}
-
-.modal-resume-pdf-page + .modal-resume-pdf-page {
-  margin-top: 0.6rem;
-  box-shadow: 0 -1px 0 rgb(0 0 0 / 0.08);
-}
-
-.modal-resume-pdf-canvas {
-  display: block;
-  position: relative;
-  z-index: 1;
 }
 
 /* Text layer (selectable) overrides — pdfjs ships transparent text glyphs;
@@ -1285,22 +1237,13 @@
   box-shadow: none;
 }
 
-.modal-resume-pdf-page
+.modal-resume-document
+  .modal-resume-pdf-page
   .annotationLayer
   .linkAnnotation
   > a:is(:hover, :focus-visible) {
+  opacity: 1;
   background-color: rgb(81 199 218 / 0.22);
-}
-
-.modal-resume-pdf-status {
-  padding: 1.1rem 0.9rem;
-  color: var(--dragon-fg-dim);
-  font-size: 0.85rem;
-  text-align: center;
-}
-
-.modal-resume-pdf-status-error {
-  color: var(--dragon-pink);
 }
 
 .modal-terminal .modal-action-row a,
@@ -1430,9 +1373,6 @@
   }
 
   .modal-file-label {
-    grid-area: 1 / 1;
-    display: flex;
-    align-items: center;
     align-self: stretch;
     min-width: 0;
     overflow: hidden;

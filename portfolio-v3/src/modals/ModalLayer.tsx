@@ -97,8 +97,8 @@ const ModalPanel = memo(function ModalPanel({
         <div className="modal-panel-chrome">
           <div className="modal-panel-toolbar">
             <span className="modal-file-label">
-              File: {sectionShortLabel}.modal
               <span aria-hidden="true" className="modal-file-progress" />
+              File: {sectionShortLabel}.modal
             </span>
             <nav className="modal-section-tabs" aria-label="Portfolio sections">
               {MODAL_SECTIONS.map((navigationSection) => (
@@ -159,13 +159,13 @@ interface FileProgress {
 }
 
 // Like lualine, report progress within each file. Keep the labels out of
-// React's render loop and omit them when the whole file fits on screen.
+// React's render loop. All means the entire file fits on screen.
 function updateFileProgress(
   { label, start, range }: FileProgress,
   scrollTop: number,
 ) {
   const offset = scrollTop - start;
-  let value = "";
+  let value = "All";
   if (range > 1) {
     if (offset <= 1) value = "Top";
     else if (offset >= range - 1) value = "Bot";
@@ -422,7 +422,9 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
           progressMetersRef.current.push({
             label,
             start: offsetTop,
-            range: frame.offsetHeight - scrollRootHeightRef.current,
+            range:
+              frame.getBoundingClientRect().height -
+              scrollRootHeightRef.current,
           });
         }
 
