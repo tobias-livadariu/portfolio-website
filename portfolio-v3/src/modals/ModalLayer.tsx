@@ -11,6 +11,7 @@ import type { ComponentType, CSSProperties, ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import BackgroundModeSwitch from "../background/BackgroundModeSwitch";
 import LandingMenu from "../landing/LandingMenu";
+import { setLandingMenuCovered } from "../landing/landing-menu-store";
 import ModalRenderModeMenu from "../background/ModalRenderModeMenu";
 import { useBackgroundMode } from "../background/background-mode-core";
 import AboutModal from "./about/AboutModal";
@@ -18,7 +19,10 @@ import ContactModal from "./contact/ContactModal";
 import ModalAssetPreloader from "./components/ModalAssetPreloader";
 import PortfolioModal from "./portfolio/PortfolioModal";
 import ResumeModal from "./resume/ResumeModal";
-import { useModalController } from "./modal-context-core";
+import {
+  useModalController,
+  type ModalContextValue,
+} from "./modal-context-core";
 import { registerModalScrollRoot } from "./modal-scroll-controller";
 import {
   MODAL_SCROLL,
@@ -47,7 +51,7 @@ interface ModalPanelProps {
   isLast: boolean;
   ownsRenderMenu: boolean;
   onClose: () => void;
-  onOpenSection: (section: ModalSectionKey) => void;
+  onOpenSection: ModalContextValue["openSection"];
   registerRenderMenuSlot: (
     key: ModalSectionKey,
     element: HTMLDivElement | null,
@@ -93,6 +97,7 @@ const ModalPanel = memo(function ModalPanel({
         <div className="modal-panel-chrome">
           <div className="modal-panel-toolbar">
             <span className="modal-file-label">
+              <span aria-hidden="true" className="modal-file-progress" />
               File: {sectionShortLabel}.modal
             </span>
             <nav className="modal-section-tabs" aria-label="Portfolio sections">
@@ -104,7 +109,9 @@ const ModalPanel = memo(function ModalPanel({
                   key={navigationSection.key}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onOpenSection(navigationSection.key);
+                    onOpenSection(navigationSection.key, {
+                      moveFocus: event.detail === 0,
+                    });
                   }}
                   type="button"
                 >
@@ -132,6 +139,7 @@ const ModalPanel = memo(function ModalPanel({
           </div>
         </div>
         <div className="modal-panel-body">
+          <h2 className="modal-visually-hidden">{sectionLabel}</h2>
           <Section />
         </div>
       </div>
@@ -142,6 +150,28 @@ const ModalPanel = memo(function ModalPanel({
 
 function getRevealDistancePx() {
   return window.innerHeight * (1 + MODAL_SCROLL.homeOffsetVh / 100);
+}
+
+interface FileProgress {
+  label: HTMLElement;
+  start: number;
+  range: number;
+}
+
+// Like lualine, report progress within each file. Keep the labels out of
+// React's render loop. All means the entire file fits on screen.
+function updateFileProgress(
+  { label, start, range }: FileProgress,
+  scrollTop: number,
+) {
+  const offset = scrollTop - start;
+  let value = "All";
+  if (range > 1) {
+    if (offset <= 1) value = "Top";
+    else if (offset >= range - 1) value = "Bot";
+    else value = `${Math.max(1, Math.floor((100 * offset) / range))}%`;
+  }
+  if (label.textContent !== value) label.textContent = value;
 }
 
 export default function ModalLayer({ background }: { background: ReactNode }) {
@@ -180,6 +210,7 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
   const sectionOffsetsRef = useRef<Partial<Record<ModalSectionKey, number>>>(
     {},
   );
+  const progressMetersRef = useRef<FileProgress[]>([]);
   const renderMenuEndOffsetsRef = useRef<
     Partial<Record<ModalSectionKey, number>>
   >({});
@@ -279,18 +310,17 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
         renderMenuHandoffTimeoutRef.current = null;
         const nextSection = renderMenuTargetRef.current;
 
-        renderMenuSectionRef.current = nextSection;
-        setRenderMenuSection(nextSection);
-
-        if (nextSection === null) {
-          renderMenuMotionRef.current = "idle";
-          setRenderMenuMotion("idle");
-          return;
-        }
-
-        renderMenuMotionRef.current = "entering";
-        setRenderMenuMotion("entering");
-        scheduleRenderMenuReveal();
+        // Place the retracted control in its new header before counting
+        // frames. React can otherwise batch placement with the reveal while
+        // a newly visible document is loading.
+        const motion = nextSection === null ? "idle" : "entering";
+        flushSync(() => {
+          renderMenuSectionRef.current = nextSection;
+          setRenderMenuSection(nextSection);
+          renderMenuMotionRef.current = motion;
+          setRenderMenuMotion(motion);
+        });
+        if (nextSection !== null) scheduleRenderMenuReveal();
       }, RENDER_MENU_HANDOFF_PHASE_MS);
     },
     [cancelRenderMenuMotion, scheduleRenderMenuReveal],
@@ -345,7 +375,10 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
   useEffect(() => {
     registerModalScrollRoot(scrollRootRef.current);
 
-    return () => registerModalScrollRoot(null);
+    return () => {
+      registerModalScrollRoot(null);
+      setLandingMenuCovered(false);
+    };
   }, []);
 
   const updateIsOpen = useCallback(
@@ -369,17 +402,31 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
 
     scrollRootHeightRef.current = scrollRoot.clientHeight;
     const scrollRootRect = scrollRoot.getBoundingClientRect();
+    progressMetersRef.current = [];
 
     for (const section of sections) {
       const element = sectionRefs.current[section.key];
 
       if (element) {
+        const bounds = element.getBoundingClientRect();
         const offsetTop =
-          scrollRoot.scrollTop +
-          element.getBoundingClientRect().top -
-          scrollRootRect.top;
+          scrollRoot.scrollTop + bounds.top - scrollRootRect.top;
 
         sectionOffsetsRef.current[section.key] = offsetTop;
+
+        const label = element.querySelector<HTMLElement>(
+          ".modal-file-progress",
+        );
+        const frame = element.querySelector<HTMLElement>(".modal-panel-frame");
+        if (label && frame) {
+          progressMetersRef.current.push({
+            label,
+            start: offsetTop,
+            range:
+              frame.getBoundingClientRect().height -
+              scrollRootHeightRef.current,
+          });
+        }
 
         const chrome = element.querySelector(".modal-panel-chrome");
 
@@ -453,7 +500,9 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
     }
 
     const revealDistance = getRevealDistancePx();
-    const revealProgress = Math.min(1, scrollRoot.scrollTop / revealDistance);
+    const scrollTop = scrollRoot.scrollTop;
+    const maxScrollTop = scrollRoot.scrollHeight - scrollRoot.clientHeight;
+    const revealProgress = Math.min(1, scrollTop / revealDistance);
     const opacity = revealProgress * MODAL_SCROLL.maxBackdropOpacity;
 
     /* Write the opacity on the backdrop, its only consumer. Custom properties
@@ -461,9 +510,14 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
        document every scroll frame, and the scrollTop reads below then forced
        that recalculation synchronously. */
     backdrop.style.setProperty("--modal-backdrop-opacity", opacity.toFixed(3));
+    setLandingMenuCovered(scrollTop >= revealDistance - 1);
     syncRenderMenuOwnership();
 
-    if (scrollRoot.scrollTop <= 1) {
+    for (const meter of progressMetersRef.current) {
+      updateFileProgress(meter, scrollTop);
+    }
+
+    if (scrollTop <= 1) {
       /* The persistent portal survives outside the visible modal stack; its
          dropdown state should not. A manual return home is a real close just
          like [q], Escape, or a backdrop click. */
@@ -477,18 +531,13 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
 
     updateIsOpen(true);
 
-    if (scrollRoot.scrollTop < revealDistance) {
+    if (scrollTop < revealDistance) {
       currentSectionRef.current = null;
       setActiveSection(null);
       return;
     }
 
-    const maxScrollTop = Math.max(
-      0,
-      scrollRoot.scrollHeight - scrollRoot.clientHeight,
-    );
-
-    if (scrollRoot.scrollTop >= maxScrollTop - 1) {
+    if (scrollTop >= maxScrollTop - 1) {
       const lastSection = sections[sections.length - 1]?.key ?? null;
 
       currentSectionRef.current = lastSection;
@@ -496,7 +545,7 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
       return;
     }
 
-    const probeY = scrollRoot.scrollTop + scrollRootHeightRef.current * 0.28;
+    const probeY = scrollTop + scrollRootHeightRef.current * 0.28;
     let nextActiveSection: ModalSectionKey | null = null;
 
     for (const section of sections) {
@@ -590,10 +639,14 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
         return;
       }
 
+      const behavior = window.matchMedia("(prefers-reduced-motion: reduce)")
+        .matches
+        ? "instant"
+        : "smooth";
       if (navigationRequest.section === null) {
         currentSectionRef.current = null;
         setActiveSection(null);
-        scrollRoot.scrollTo({ behavior: "smooth", top: 0 });
+        scrollRoot.scrollTo({ behavior, top: 0 });
         return;
       }
 
@@ -611,24 +664,8 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
           ?.focus({ preventScroll: true });
       }
 
-      const isLastSection =
-        navigationRequest.section ===
-        MODAL_SECTION_KEYS[MODAL_SECTION_KEYS.length - 1];
-
-      if (isLastSection) {
-        /* Firefox may stop `scrollIntoView({ block: "end" })` before the
-           scroll container's true end when the last panel is shorter than
-           the viewport. Targeting the maximum scroll offset directly keeps
-           CONTACT active and aligns navigation across engines. */
-        scrollRoot.scrollTo({
-          behavior: "smooth",
-          top: scrollRoot.scrollHeight - scrollRoot.clientHeight,
-        });
-        return;
-      }
-
       sectionRefs.current[navigationRequest.section]?.scrollIntoView({
-        behavior: "smooth",
+        behavior,
         block: "start",
         inline: "nearest",
       });
@@ -708,7 +745,7 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
       const nextSection = MODAL_SECTION_KEYS[nextIndex];
 
       if (nextSection) {
-        openSection(nextSection);
+        openSection(nextSection, { moveFocus: true });
       }
     };
 
@@ -808,10 +845,10 @@ export default function ModalLayer({ background }: { background: ReactNode }) {
           />
           <BackgroundModeSwitch />
           <div className="modal-home-spacer" />
-          {/* The switch above must stay outside this aria-hidden subtree so it
+          {/* The switch above must stay outside this inert subtree so it
               remains exposed to assistive tech while the modals are closed. */}
           {hasMountedSections ? (
-            <div aria-hidden={!isOpen} className="modal-scroll-stack">
+            <div inert={!isOpen} className="modal-scroll-stack">
               {sections.map((section, index) => {
                 const Section = SECTION_COMPONENTS[section.key];
 

@@ -35,6 +35,10 @@ When `public/resume.pdf` changes, regenerate the complete SVG preview with:
 npm run resume:svg
 ```
 
+The SVG draws the résumé throughout the visit. Its transparent background
+lets the site use the terminal's text and background colors. PDF.js adds
+selection and links over it, so the SVG and PDF must stay in sync.
+
 The script supports multiple PDF pages, combines them into one continuous SVG,
 and writes `public/resume.svg` atomically. It requires Poppler's `pdfinfo` and
 `pdftocairo` commands (`brew install poppler` on macOS). Alternative input and

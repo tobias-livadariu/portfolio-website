@@ -206,7 +206,7 @@ test("modal scenes use one shared WebGL context and keep posters until complete 
   ).toBeLessThan(2);
 });
 
-test("resume SVG remains visible until the PDF page has actually rendered", async ({
+test("the résumé stays visible while PDF.js adds selection and links", async ({
   page,
 }) => {
   test.setTimeout(45_000);
@@ -228,20 +228,24 @@ test("resume SVG remains visible until the PDF page has actually rendered", asyn
   const activePanel = page.locator('.modal-panel[aria-label="RESUME section"]');
   await scrollIntoModalViewport(activePanel);
 
-  const poster = activePanel.locator(".modal-resume-svg-poster");
-  await expect(poster).toBeVisible();
+  const artwork = activePanel.locator(".modal-resume-svg");
+  await expect(artwork).toBeVisible();
   await expect
-    .poll(() => poster.evaluate((image) => image.complete))
-    .toBe(true);
+    .poll(() => artwork.locator("img").evaluate((image) => image.naturalWidth))
+    .toBeGreaterThan(0);
   await expect.poll(() => pdfRequested).toBe(true);
-  await expect(activePanel.locator(".modal-resume-pdf-canvas")).toHaveCount(0);
+  const bounds = await artwork.boundingBox();
+  const layers = activePanel.locator(".modal-resume-pdf-viewer");
+  await expect(layers.locator(".textLayer")).toHaveCount(0);
 
   releasePdf();
-  await expect(activePanel.locator(".modal-resume-pdf-canvas")).toBeVisible({
+  await expect(layers.locator(".textLayer")).toContainText("Tobias", {
     timeout: 20_000,
   });
-  await expect(poster).toHaveAttribute("data-pdf-ready", "true");
-  await expect(poster).toHaveCSS("visibility", "hidden");
+  await expect(layers.locator('a[href^="mailto:"]').first()).toBeVisible();
+  await expect(layers.locator("canvas")).toHaveCount(0);
+  await expect(artwork).toBeVisible();
+  expect(await artwork.boundingBox()).toEqual(bounds);
 });
 
 test("neutral modal scene renders remain visually stable", async ({

@@ -1,4 +1,45 @@
 import { expect, test, type Page } from "@playwright/test";
+import { CAMERA_POINTER_SHIFT } from "../../src/scene/canvas.constants";
+import {
+  getMainMenuLayout,
+  MODE_MENU_LAYOUT,
+} from "../../src/scene/ui3d/main-menu.constants";
+
+test("the 3D menu stays readable and clears the render selector at both camera extremes", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await waitForStartupReveal(page);
+  const anchor = page.locator(".bg-mode-switch-anchor");
+  for (const [width, height, minWidth] of [
+    [1232, 552, 340],
+    [1440, 900, 360],
+    [390, 844, 270],
+    [640, 360, 190],
+    [540, 400, 160],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const rail = await anchor.boundingBox();
+    if (!rail) throw new Error("Missing landing render selector");
+    const { flat, perspective } = getMainMenuLayout(width, height, {
+      left: rail.x,
+      top: rail.y,
+    });
+    const { scale, marginX, marginY } = perspective;
+    const px = flat.pixelsPerWorldUnit;
+    const { localWidth, localTopY, localBottomY } = MODE_MENU_LAYOUT;
+    const { maxOffsetX, maxOffsetY } = CAMERA_POINTER_SHIFT;
+    const right = (marginX + localWidth * scale + maxOffsetX) * px;
+    const bottom = (marginY - localBottomY * scale + maxOffsetY) * px;
+
+    expect(localWidth * scale * px).toBeGreaterThanOrEqual(minWidth);
+    expect(marginX - maxOffsetX).toBeGreaterThan(0);
+    expect(marginY - localTopY * scale - maxOffsetY).toBeGreaterThan(0);
+    expect(right).toBeLessThan(width);
+    expect(bottom).toBeLessThan(height);
+    expect(Math.max(rail.x - right, rail.y - bottom)).toBeGreaterThan(8);
+  }
+});
 
 async function waitForStartupReveal(page: Page) {
   await expect(

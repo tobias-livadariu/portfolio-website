@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useCursor } from "@react-three/drei";
+import { useThree } from "@react-three/fiber";
 import type { ReadonlyVec3 } from "../../types/geometry";
 import type { Group } from "three";
 import { useModalController } from "../../modals/modal-context-core";
@@ -26,6 +27,7 @@ interface Props {
 export default function NavItem(props: Props) {
   const { navKey, label, offset, animationIndex } = props;
   const groupRef = useRef<Group>(null);
+  const canvas = useThree((state) => state.gl.domElement);
   const { openSection } = useModalController();
   const [isHovered, setIsHovered] = useState(false);
   /* The page's HTML menu takes keyboard focus on this entry's behalf. While
@@ -74,7 +76,8 @@ export default function NavItem(props: Props) {
   }, []);
 
   useAnimatedMenuPosition(groupRef, offset, animationIndex);
-  useCursor(isHovered);
+  // Leaving a 3D item should only reset the canvas cursor.
+  useCursor(isHovered, "pointer", "auto", canvas);
 
   return (
     <group

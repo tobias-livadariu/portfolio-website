@@ -6,6 +6,49 @@ async function waitForStartupReveal(page: Page) {
   ).toHaveCount(0, { timeout: 15_000 });
 }
 
+test("phone transcripts fit the terminal and Contact opens under its own toolbar", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitForStartupReveal(page);
+  const panels = page.locator(".modal-panel");
+  await expect(panels).toHaveCount(4);
+  await page.evaluate(() => document.fonts.ready);
+
+  for (const width of [320, 375, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const terminal = document.querySelector(".modal-terminal-body")!;
+          const rows = document.querySelectorAll(
+            ".modal-terminal-line-content, .modal-ls-name, .modal-contact-action, .modal-section-tabs",
+          );
+          return {
+            readable: parseFloat(getComputedStyle(terminal).fontSize) >= 13,
+            clipped: Array.from(rows).filter(
+              (row) => row.scrollWidth > row.clientWidth + 1,
+            ).length,
+          };
+        }),
+      )
+      .toEqual({ readable: true, clipped: 0 });
+  }
+
+  await page.keyboard.press("PageDown");
+  await expect(panels.first()).toHaveAttribute("data-active", "true");
+  await panels.first().getByRole("button", { name: "CONTACT ME" }).click();
+  const contact = panels.last();
+  await expect(contact).toHaveAttribute("data-render-menu-owner", "true");
+  await expect
+    .poll(async () => Math.abs((await contact.boundingBox())!.y))
+    .toBeLessThan(2);
+  await expect(
+    contact.getByRole("link", { name: /tlivadar@uwaterloo.ca/ }),
+  ).toBeInViewport();
+});
+
 async function reloadWithFallbackSigilFont(page: Page) {
   await page.route(
     "**/portfolio/",

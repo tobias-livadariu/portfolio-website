@@ -38,5 +38,3 @@ export const RESUME_SPRITE = {
 } as const;
 
 export const RESUME_DRIVE_ID = "1bkKTMwEYLVcM8fSbjhZK1tF-J43WB643";
-
-export const RESUME_PREVIEW_MARGIN = "clamp(0.85rem, 1.35vw, 1.45rem)";
