@@ -81,6 +81,7 @@
   white-space: nowrap;
 }
 
+.modal-panel-toolbar .modal-quit-button:is(:hover, :focus-visible),
 .modal-section-tabs button:hover,
 .modal-section-tabs button[aria-current="page"] {
   color: var(--dragon-cyan);
@@ -92,7 +93,6 @@
 }
 
 .modal-panel-toolbar .modal-section-tabs button:focus-visible,
-.modal-panel-toolbar .modal-quit-button:is(:hover, :focus-visible),
 .modal-terminal .modal-ls-row a:focus-visible {
   color: var(--dragon-bg);
   background: var(--dragon-cyan);
@@ -222,6 +222,11 @@
   align-items: center;
 }
 
+/* Keep the button itself under the pointer across the label and padding. */
+.modal-toolbar-right button > * {
+  pointer-events: none;
+}
+
 .modal-render-menu-slot,
 .modal-render-menu-host {
   display: flex;
@@ -300,6 +305,7 @@
   z-index: 4;
   min-height: 1.9rem;
   min-width: 2.2rem;
+  padding: 0;
   background: var(--dragon-bg-dim);
   box-shadow: 0 0 0 0.22rem var(--dragon-bg-dim);
 }
@@ -392,6 +398,7 @@
   opacity: 0.55;
 }
 
+.modal-panel-toolbar .modal-quit-button:focus-visible,
 .modal-panel-toolbar .modal-render-trigger:focus-visible {
   outline: 2px solid var(--dragon-cyan);
   outline-offset: -2px;

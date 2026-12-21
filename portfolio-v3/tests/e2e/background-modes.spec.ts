@@ -327,10 +327,24 @@ test("closing the modal also closes its persistent render menu", async ({
     "data-motion",
     "idle",
   );
+  const quit = page.locator(".modal-quit-button").first();
+  for (const button of [trigger, quit]) {
+    await button.hover();
+    await expect(button).toHaveCSS("cursor", "pointer");
+    // The label and the padding should hit the same button.
+    expect(
+      await button.evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return [1, width / 2, width - 1].every(
+          (dx) => document.elementFromPoint(x + dx, y + height / 2) === element,
+        );
+      }),
+    ).toBe(true);
+  }
   await trigger.click();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-  await page.locator(".modal-quit-button").first().click();
+  await quit.click({ position: { x: 2, y: 2 } });
   await expect
     .poll(() => scrollRoot.evaluate((element) => element.scrollTop))
     .toBeLessThanOrEqual(1);

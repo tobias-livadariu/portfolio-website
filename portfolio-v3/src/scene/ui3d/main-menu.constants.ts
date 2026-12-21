@@ -1,6 +1,6 @@
 import { COLOR_PALETTE_STR } from "../../theme/colors";
 import type { BackgroundMode } from "../../background/background-mode-core";
-import { CAMERA_PROPS } from "../canvas.constants";
+import { CAMERA_POINTER_SHIFT, CAMERA_PROPS } from "../canvas.constants";
 
 // Copy shown in the stacked title above the navigation menu.
 export const TITLE_TEXT = {
@@ -387,14 +387,18 @@ export const LAYOUT = {
   navTextCenterX: LAYOUT_WIDTH.centerX,
 } as const;
 
-// Width-based scale for the whole menu group. At referenceWidth and above the
-// menu uses full size; below that it shrinks by viewport ratio but never below
-// min, which keeps it readable on narrow screens.
+// Preserve the original proportions on taller screens. On short screens the
+// perspective projection needs a larger scale to keep the lettering legible.
 export const RESPONSIVE_SCALE = {
   referenceWidth: 1440,
   referenceScale: 1,
   min: 0.83,
   max: 1.15,
+  flatWidthRatio: 0.9,
+  maxHeightRatio: 0.66,
+  // Space for the outside edge of the rotating separators.
+  widthAllowance: 1.04,
+  edgeGapPx: 10,
   // Viewport-width ratio where trough rotation reaches minTroughRotationScale.
   // For example, 0.26 means widths around 26% of referenceWidth use the maximum
   // mobile trough exaggeration.
@@ -435,7 +439,7 @@ export const MODE_MENU_LAYOUT = {
     2,
 } as const;
 
-/** 2D-only menu placement and planet-clearance controls. */
+/** Flat menu placement and planet clearance. The 3D menu shares its width target. */
 export const TWO_DIMENSIONAL_MENU_TUNING = {
   // Viewport widths defining the interpolation range for margins and planet
   // clearance. Values below/above this range use the small/large endpoint.
@@ -555,12 +559,104 @@ export function getTwoDimensionalMenuLayoutPx(
     marginLeftPx,
     marginTopPx,
     menuHeightPx,
+    pixelsPerWorldUnit,
     menuScale:
       menuWidthPx /
       Math.max(0.0001, MODE_MENU_LAYOUT.localWidth * pixelsPerWorldUnit),
     menuWidthPx,
     planetExclusionPaddingPx,
   } as const;
+}
+
+const menuExpansion =
+  Object.values(MENU_ANIMATION.verticalMarginAmplitudes).reduce(
+    (sum, gap) => sum + gap,
+    0,
+  ) *
+    MENU_ANIMATION.verticalMarginScales[1] +
+  Math.abs(MENU_ANIMATION.separatorWaveAmplitude);
+
+function getTroughRotation(widthRatio: number) {
+  const tuning = RESPONSIVE_SCALE;
+  const progress = clampValue(
+    (widthRatio - tuning.minTroughRotationWidthRatio) /
+      (tuning.referenceScale - tuning.minTroughRotationWidthRatio),
+    0,
+    1,
+  );
+  const multiplier = interpolate(
+    tuning.minTroughRotationScale,
+    tuning.maxTroughRotationScale,
+    progress,
+  );
+  return [
+    LAYOUT.mainMenuRotation[0] * multiplier,
+    LAYOUT.mainMenuRotation[1] * multiplier,
+    LAYOUT.mainMenuRotation[2] * multiplier,
+  ] as const;
+}
+
+/** Both cameras show the same area at the menu plane. Fit the 3D group in
+ * CSS pixels before applying the animated rotation and camera parallax. */
+export function getMainMenuLayout(
+  width: number,
+  height: number,
+  rail: { left: number; top: number } | null,
+) {
+  const flat = getTwoDimensionalMenuLayoutPx(width, height);
+  const { pixelsPerWorldUnit } = flat;
+  const { localWidth, localHeight } = MODE_MENU_LAYOUT;
+  const tuning = RESPONSIVE_SCALE;
+  const widthRatio = width / tuning.referenceWidth;
+  const troughRotation = getTroughRotation(widthRatio);
+  const preferredScale = Math.max(
+    clampValue(widthRatio, tuning.min, tuning.max),
+    flat.menuScale * tuning.flatWidthRatio,
+  );
+  const driftX = CAMERA_POINTER_SHIFT.maxOffsetX * pixelsPerWorldUnit;
+  const driftY = CAMERA_POINTER_SHIFT.maxOffsetY * pixelsPerWorldUnit;
+  const insetX = driftX + tuning.edgeGapPx;
+  const insetY = driftY + tuning.edgeGapPx;
+
+  // At the forward tilt the right end of the title is closer to the lens.
+  // Its extra depth narrows the top of the camera frustum by this much.
+  const frontDepth =
+    localWidth * Math.abs(Math.sin(troughRotation[1])) +
+    TEXT_GEOMETRY.height +
+    TEXT_GEOMETRY.bevelThickness;
+  const tiltRise = frontDepth * Math.tan((CAMERA_PROPS.fov * Math.PI) / 360);
+  const top = MODE_MENU_LAYOUT.localTopY + tiltRise;
+
+  // Allow for the tilt and the expanding gaps between the animated rows.
+  const fitWidth = (space: number) =>
+    (space - 2 * insetX) /
+    (localWidth * tuning.widthAllowance * pixelsPerWorldUnit);
+  const fitHeight = (space: number) =>
+    (space - 2 * insetY) /
+    ((localHeight + menuExpansion + tiltRise) * pixelsPerWorldUnit);
+  // Either side of the lower-right rail is usable. Taking the larger fit
+  // naturally switches from above it on phones to beside it in landscape.
+  const railLimit = rail
+    ? Math.max(fitWidth(rail.left), fitHeight(rail.top))
+    : Infinity;
+  const scale = Math.max(
+    0.01,
+    Math.min(
+      preferredScale,
+      fitWidth(width),
+      (height * tuning.maxHeightRatio) / (localHeight * pixelsPerWorldUnit),
+      railLimit,
+    ),
+  );
+  const perspective = {
+    scale,
+    marginX: Math.max(LAYOUT.marginX * scale, insetX / pixelsPerWorldUnit),
+    marginY: Math.max(
+      LAYOUT.marginY * scale,
+      top * scale + insetY / pixelsPerWorldUnit,
+    ),
+  };
+  return { flat, perspective, troughRotation };
 }
 
 export function getTwoDimensionalMenuExclusionRadiusPx(

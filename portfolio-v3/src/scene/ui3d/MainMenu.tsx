@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useThree } from "@react-three/fiber";
 import { useFont } from "@react-three/drei";
 import type { Group } from "three";
@@ -11,8 +11,7 @@ import {
 import {
   LAYOUT,
   MODE_MENU_LAYOUT,
-  RESPONSIVE_SCALE,
-  getTwoDimensionalMenuLayoutPx,
+  getMainMenuLayout,
   UI_HALO,
 } from "./main-menu.constants";
 import { useAnimatedMainMenuRotation } from "./hooks/useMainMenuAnimation";
@@ -30,45 +29,47 @@ import { THREE_FONTS } from "../../theme/fonts";
 useFont.preload(THREE_FONTS.pressStart2p);
 useFont.preload(THREE_FONTS.pixelEmulator);
 
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function lerp(start: number, end: number, progress: number) {
-  return start + (end - start) * progress;
+function useRenderRailCorner() {
+  const [corner, setCorner] = useState<{ left: number; top: number } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    const anchor = document.querySelector<HTMLElement>(
+      ".bg-mode-switch-anchor",
+    );
+    if (!anchor) return;
+    // The anchor translates up by its own height. Layout offsets stay fixed
+    // while the page scrolls or the rail slides out during a mode change.
+    const measure = () => {
+      const left = anchor.offsetLeft;
+      const top = anchor.offsetTop - anchor.offsetHeight;
+      setCorner((old) =>
+        old?.left === left && old.top === top ? old : { left, top },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(anchor);
+    if (anchor.offsetParent) observer.observe(anchor.offsetParent);
+    return () => observer.disconnect();
+  }, []);
+  return corner;
 }
 
 export default function MainMenu() {
   const { visualMode } = useBackgroundMode();
   const menuRef = useRef<Group>(null);
   const { camera, size, viewport } = useThree();
-  const responsiveScale = clamp(
-    size.width / RESPONSIVE_SCALE.referenceWidth,
-    RESPONSIVE_SCALE.min,
-    RESPONSIVE_SCALE.max,
-  );
-  const viewportWidthRatio = clamp(
-    size.width / RESPONSIVE_SCALE.referenceWidth,
-    0,
-    1,
-  );
-  const troughRotationScaleProgress = clamp(
-    (viewportWidthRatio - RESPONSIVE_SCALE.minTroughRotationWidthRatio) /
-      (RESPONSIVE_SCALE.referenceScale -
-        RESPONSIVE_SCALE.minTroughRotationWidthRatio),
-    0,
-    1,
-  );
-  const troughRotationScale = lerp(
-    RESPONSIVE_SCALE.minTroughRotationScale,
-    RESPONSIVE_SCALE.maxTroughRotationScale,
-    troughRotationScaleProgress,
-  );
-  const troughRotation = [
-    LAYOUT.mainMenuRotation[0] * troughRotationScale,
-    LAYOUT.mainMenuRotation[1] * troughRotationScale,
-    LAYOUT.mainMenuRotation[2] * troughRotationScale,
-  ] as const;
+  const rail = useRenderRailCorner();
+  const {
+    flat: twoDimensionalLayout,
+    perspective,
+    troughRotation,
+  } = getMainMenuLayout(size.width, size.height, rail);
 
   const visibleViewport = viewport.getCurrentViewport(
     camera,
@@ -80,10 +81,6 @@ export default function MainMenu() {
       MODE_MENU_LAYOUT.localWidth,
     (visibleViewport.height * (1 - MODE_MENU_LAYOUT.asciiMarginRatioY * 2)) /
       MODE_MENU_LAYOUT.localHeight,
-  );
-  const twoDimensionalLayout = getTwoDimensionalMenuLayoutPx(
-    size.width,
-    size.height,
   );
   const twoDimensionalScale = twoDimensionalLayout.menuScale;
   /* Derive the orthographic bounds directly instead of reading camera.zoom
@@ -100,12 +97,12 @@ export default function MainMenu() {
       ? asciiScale
       : visualMode === "2d"
         ? twoDimensionalScale
-        : responsiveScale;
+        : perspective.scale;
 
   const topLeftPosition = useTopLeftPosition({
     cameraPosition: CAMERA_PROPS.position,
-    marginX: LAYOUT.marginX * scale,
-    marginY: LAYOUT.marginY * scale,
+    marginX: perspective.marginX,
+    marginY: perspective.marginY,
     z: LAYOUT.z,
   });
   const asciiMenuWidth = MODE_MENU_LAYOUT.localWidth * asciiScale;
