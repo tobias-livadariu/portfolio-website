@@ -1,102 +1,75 @@
-import {
-  CanvasTexture,
-  Color,
-  LinearFilter,
-  NearestFilter,
-  Vector2,
-} from "three";
+import { Color, DataTexture, RedFormat, Vector2 } from "three";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { getResponsiveAsciiGlyphSize } from "../../utility/ascii-glyph-size";
 
-const ASCII_GLYPHS = " .:-=+*#%@";
-const GLYPH_ATLAS_CELL_WIDTH_PX = 8;
-const GLYPH_ATLAS_CELL_HEIGHT_PX = 14;
+// Three columns of ink plus one of spacing. Sampling a normal font at
+// this scale turns many letters into the same two horizontal stripes.
+// Each row below is a three-bit mask, ordered top to bottom.
+const GLYPHS = [
+  [0, 0, 0, 0, 0], // space
+  [0, 0, 0, 0, 2], // .
+  [0, 2, 0, 2, 0], // :
+  [0, 1, 2, 4, 0], // /
+  [0, 2, 7, 2, 0], // +
+  [2, 5, 2, 5, 2], // diamond
+  [5, 5, 2, 5, 5], // X
+  [5, 7, 2, 7, 5], // *
+  [5, 7, 5, 7, 5], // #
+  [7, 5, 7, 5, 7], // 8
+  [7, 7, 5, 7, 7], // @
+] as const;
+// Preserve a blank row and column even on small render targets.
+const COMPACT = [
+  [0, 0, 0, 0],
+  [0, 0, 0, 2],
+  [0, 2, 0, 2],
+  [0, 1, 2, 2],
+  [0, 3, 0, 3],
+  [2, 3, 2, 0],
+  [1, 3, 2, 2],
+  [2, 3, 2, 1],
+  [3, 1, 2, 3],
+  [3, 2, 3, 3],
+  [3, 3, 3, 3],
+] as const;
 
-/**
- * Art-direction knobs for the full-page R3F ASCII filter. They are separate
- * from the transparent portfolio-modal renderer so the two systems can use
- * different glyph densities and responsive growth curves.
- */
-export const ASCII_FILTER_GLYPH_SIZE_TUNING = {
-  // Glyph-cell height at the reference render-target width. Lower is denser.
-  baseCellHeightPx: 5,
-  // Glyph-cell width at the reference render-target width. Lower is denser.
-  baseCellWidthPx: 3,
-  // Hard cap on cell growth. Lower values add more glyphs on very wide screens.
-  maximumScale: 1.2,
-  // Smallest cell height allowed on narrow render targets.
-  minimumCellHeightPx: 3,
-  // Smallest cell width allowed on narrow render targets.
-  minimumCellWidthPx: 2,
-  // Render-target width at which the base cell dimensions are used exactly.
-  referenceRenderWidthPx: 1920,
-  // 1 is linear; lower values make cells grow more slowly as screens get wider.
-  renderWidthScaleExponent: 0.64,
-} as const;
-
-function createGlyphTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = GLYPH_ATLAS_CELL_WIDTH_PX * ASCII_GLYPHS.length;
-  canvas.height = GLYPH_ATLAS_CELL_HEIGHT_PX;
-
-  const context = canvas.getContext("2d");
-
-  if (context) {
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = "#fff";
-    context.font = `700 ${Math.floor(GLYPH_ATLAS_CELL_HEIGHT_PX * 0.82)}px "Iosevka Term Web", monospace`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-
-    for (let index = 0; index < ASCII_GLYPHS.length; index += 1) {
-      context.fillText(
-        ASCII_GLYPHS[index],
-        index * GLYPH_ATLAS_CELL_WIDTH_PX + GLYPH_ATLAS_CELL_WIDTH_PX / 2,
-        GLYPH_ATLAS_CELL_HEIGHT_PX / 2,
-      );
-    }
-  }
-
-  const texture = new CanvasTexture(canvas);
-  texture.generateMipmaps = false;
-  texture.magFilter = NearestFilter;
-  texture.minFilter = LinearFilter;
+function createGlyphTexture(
+  rows: readonly (readonly number[])[],
+  cellWidth: number,
+) {
+  const width = rows.length * cellWidth;
+  const height = rows[0].length + 1;
+  const pixels = new Uint8Array(width * height);
+  rows.forEach((glyph, index) =>
+    glyph.forEach((bits, y) => {
+      const start = (height - 1 - y) * width + index * cellWidth;
+      for (let x = 0; x < cellWidth - 1; x++)
+        pixels[start + x] = bits & (1 << (cellWidth - 2 - x)) ? 255 : 0;
+    }),
+  );
+  const texture = new DataTexture(pixels, width, height, RedFormat);
   texture.needsUpdate = true;
   return texture;
 }
 
 export default class AsciiPass extends ShaderPass {
-  private readonly glyphTexture: CanvasTexture;
+  private readonly glyphTexture: DataTexture;
+  private readonly compactTexture = createGlyphTexture(COMPACT, 3);
 
   constructor() {
-    const glyphTexture = createGlyphTexture();
+    const glyphTexture = createGlyphTexture(GLYPHS, 4);
 
     super({
       name: "PortfolioAsciiShader",
       uniforms: {
         backgroundColor: { value: new Color("#02040a") },
-        cellSize: {
-          value: new Vector2(
-            ASCII_FILTER_GLYPH_SIZE_TUNING.baseCellWidthPx,
-            ASCII_FILTER_GLYPH_SIZE_TUNING.baseCellHeightPx,
-          ),
-        },
-        glyphCount: { value: ASCII_GLYPHS.length },
-        glyphResolution: {
-          value: new Vector2(
-            GLYPH_ATLAS_CELL_WIDTH_PX * ASCII_GLYPHS.length,
-            GLYPH_ATLAS_CELL_HEIGHT_PX,
-          ),
-        },
+        cellSize: { value: new Vector2(4, 6) },
+        glyphCount: { value: GLYPHS.length },
         resolution: { value: new Vector2(1, 1) },
         tDiffuse: { value: null },
         tGlyphs: { value: glyphTexture },
       },
       vertexShader: /* glsl */ `
-        varying vec2 vUv;
-
         void main() {
-          vUv = uv;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
@@ -104,45 +77,30 @@ export default class AsciiPass extends ShaderPass {
         uniform vec3 backgroundColor;
         uniform vec2 cellSize;
         uniform float glyphCount;
-        uniform vec2 glyphResolution;
+
         uniform vec2 resolution;
         uniform sampler2D tDiffuse;
         uniform sampler2D tGlyphs;
-        varying vec2 vUv;
-
-        float readGlyph(float glyphIndex, vec2 localUv) {
-          vec2 safeUv = clamp(localUv, vec2(0.025), vec2(0.975));
-          vec2 atlasUv = vec2(
-            (glyphIndex + safeUv.x) / glyphCount,
-            safeUv.y
-          );
-          return texture2D(tGlyphs, atlasUv).r;
-        }
 
         void main() {
           vec2 cell = floor(gl_FragCoord.xy / cellSize);
           vec2 localUv = fract(gl_FragCoord.xy / cellSize);
-          vec2 sampleUv = (cell + 0.5) * cellSize / resolution;
-          vec3 sourceColor = texture2D(tDiffuse, sampleUv).rgb;
-          float luminance = dot(sourceColor, vec3(0.299, 0.587, 0.114));
-          float normalized = clamp(pow(luminance * 1.45, 0.72), 0.0, 1.0);
-          float glyphIndex = floor(normalized * (glyphCount - 1.0) + 0.5);
-          float glyph = readGlyph(glyphIndex, localUv);
-          vec2 glyphStep = vec2(
-            glyphCount / glyphResolution.x,
-            1.0 / glyphResolution.y
-          ) * 1.35;
-          float outline = 0.0;
-          outline = max(outline, readGlyph(glyphIndex, localUv + vec2(glyphStep.x, 0.0)));
-          outline = max(outline, readGlyph(glyphIndex, localUv - vec2(glyphStep.x, 0.0)));
-          outline = max(outline, readGlyph(glyphIndex, localUv + vec2(0.0, glyphStep.y)));
-          outline = max(outline, readGlyph(glyphIndex, localUv - vec2(0.0, glyphStep.y)));
-          outline = max(outline, readGlyph(glyphIndex, localUv + glyphStep));
-          outline = max(outline, readGlyph(glyphIndex, localUv - glyphStep));
-
-          vec3 cellColor = max(sourceColor * 1.35, vec3(luminance * 0.72));
-          vec3 finalColor = mix(backgroundColor, vec3(0.0), outline * 0.96);
-          finalColor = mix(finalColor, cellColor, glyph);
+          vec2 uv = (cell + 0.5) * cellSize / resolution;
+          // Average four bilinear samples across the cell so fine features
+          // survive crossing the gap between consecutive cell centres.
+          vec2 d = 0.25 * cellSize / resolution;
+          vec3 sourceColor = 0.25 * (
+            texture2D(tDiffuse, uv + d).rgb +
+            texture2D(tDiffuse, uv - d).rgb +
+            texture2D(tDiffuse, uv + vec2(-d.x, d.y)).rgb +
+            texture2D(tDiffuse, uv + vec2(d.x, -d.y)).rgb
+          );
+          float luminance = dot(sourceColor, vec3(0.2126, 0.7152, 0.0722));
+          float tone = sqrt(clamp((luminance - 0.0015) * 1.5, 0.0, 1.0));
+          float index = floor(tone * (glyphCount - 1.0) + 0.5);
+          float ink = texture2D(tGlyphs, vec2((index + localUv.x) / glyphCount, localUv.y)).r;
+          vec3 cellColor = max(sourceColor * 1.45, vec3(luminance * 0.65));
+          vec3 finalColor = mix(backgroundColor, cellColor, mix(ink, 1.0, tone * 0.055));
           gl_FragColor = vec4(finalColor, 1.0);
         }
       `,
@@ -152,22 +110,17 @@ export default class AsciiPass extends ShaderPass {
   }
 
   override setSize(width: number, height: number) {
-    this.uniforms?.resolution.value.set(width, height);
-    const glyphSize = getResponsiveAsciiGlyphSize(width, {
-      baseHeight: ASCII_FILTER_GLYPH_SIZE_TUNING.baseCellHeightPx,
-      baseWidth: ASCII_FILTER_GLYPH_SIZE_TUNING.baseCellWidthPx,
-      maxScale: ASCII_FILTER_GLYPH_SIZE_TUNING.maximumScale,
-      minHeight: ASCII_FILTER_GLYPH_SIZE_TUNING.minimumCellHeightPx,
-      minWidth: ASCII_FILTER_GLYPH_SIZE_TUNING.minimumCellWidthPx,
-      referenceWidth: ASCII_FILTER_GLYPH_SIZE_TUNING.referenceRenderWidthPx,
-      scaleExponent: ASCII_FILTER_GLYPH_SIZE_TUNING.renderWidthScaleExponent,
-    });
-
-    this.uniforms?.cellSize.value.set(glyphSize.width, glyphSize.height);
+    this.uniforms.resolution.value.set(width, height);
+    const compact = width < 1100;
+    this.uniforms.cellSize.value.set(compact ? 3 : 4, compact ? 5 : 6);
+    this.uniforms.tGlyphs.value = compact
+      ? this.compactTexture
+      : this.glyphTexture;
   }
 
   override dispose() {
     super.dispose();
     this.glyphTexture.dispose();
+    this.compactTexture.dispose();
   }
 }

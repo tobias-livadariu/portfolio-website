@@ -1,3 +1,10 @@
+import {
+  createGlobe,
+  centreStrip,
+  STRIP_HEIGHT,
+  STRIP_WIDTH,
+  headerGlobes,
+} from "./ascii-globe";
 import { useEffect, useMemo, useState } from "react";
 import publicPath from "../../utility/public-path";
 import type { AsciiImageProfile } from "./ascii-image-profiles";
@@ -95,7 +102,11 @@ export function flipFrame(frame: AsciiFrame, flipX = false, flipY = false) {
       const sourceRow = flipY ? height - 1 - row : row;
       const sourceColumn = flipX ? width - 1 - column : column;
 
-      return frame[sourceRow]?.[sourceColumn] ?? TRANSPARENT_CELL;
+      const cell = frame[sourceRow]?.[sourceColumn] ?? TRANSPARENT_CELL;
+      if (flipX !== flipY && (cell.char === "/" || cell.char === "\\")) {
+        return { ...cell, char: cell.char === "/" ? "\\" : "/" };
+      }
+      return cell;
     }),
   );
 }
@@ -818,66 +829,116 @@ function yieldToMainThread() {
   });
 }
 
-async function convertSampledFrames(
-  sampledFrames: readonly SampledFrame[],
+// Preview and animation can start concurrently. They share one decoded
+// longitude map and the grid's precomputed surface and shadow lookups.
+const projectors = new Map<string, ReturnType<typeof createGlobe>>();
+
+function headerProjection(
   props: AsciiFrameRequest,
+  { image, sources }: Awaited<ReturnType<typeof loadAsciiSources>>,
 ) {
-  const frames: AsciiFrame[] = [];
-  const framesPerYield = Math.max(
-    1,
-    Math.round(props.profile.raster.framesPerYield),
+  const globe = headerGlobes.get(props.atlasKey ?? "");
+  if (
+    !globe ||
+    sources.length < 2 ||
+    sources.some((s) => s.w !== 100 || s.h !== 100)
+  )
+    return;
+  const key = getAsciiFrameCacheKey(props);
+  const cached = projectors.get(key);
+  if (cached) return cached;
+  const strips = sampleFrames(
+    image,
+    sources.map(centreStrip),
+    STRIP_WIDTH,
+    STRIP_HEIGHT,
+    {
+      ...props.profile,
+      raster: { ...props.profile.raster, samplesPerAxis: 1 },
+    },
   );
+  if (!strips.length) return;
+  const project = createGlobe(
+    strips,
+    globe,
+    props.columns,
+    props.rows,
+    props.profile.quantization.ramp,
+    32,
+    3,
+  );
+  projectors.set(key, project);
+  return project;
+}
 
-  for (let index = 0; index < sampledFrames.length; index += 1) {
-    frames.push(
-      sampledFrameToAscii(
-        sampledFrames[index],
-        props.columns,
-        props.rows,
-        props.profile,
-      ),
-    );
-
-    if (
-      (index + 1) % framesPerYield === 0 &&
-      index + 1 < sampledFrames.length
-    ) {
-      await yieldToMainThread();
-    }
+// The asteroid has a changing silhouette and detached rocks. A soft
+// height field from its alpha mask rounds each fragment independently.
+function shadeRock(sample: SampledFrame, columns: number, rows: number) {
+  const opaque = new Float32Array(sample.alpha.length).fill(1);
+  const height = blurField(sample.alpha, opaque, columns, rows, 1.35);
+  const { gradientX, gradientY } = sobelField(height, opaque, columns, rows);
+  for (let i = 0; i < height.length; i++) {
+    if (!sample.alpha[i]) continue;
+    const dx = gradientX[i] * 1.1,
+      dy = gradientY[i] * 0.55;
+    const diffuse = (dx * 0.504 + dy * 0.48 + 0.718) / Math.hypot(dx, dy, 1);
+    const scale = 0.91 + 0.46 * clampUnit(diffuse);
+    sample.red[i] *= scale;
+    sample.green[i] *= scale;
+    sample.blue[i] *= scale;
   }
+}
 
-  return frames;
+function makeFrameRenderer(
+  props: AsciiFrameRequest,
+  input: Awaited<ReturnType<typeof loadAsciiSources>>,
+  preview: boolean,
+) {
+  const project = headerProjection(props, input);
+  if (project) return project;
+  const { columns, rows, profile } = props;
+  const samples = sampleFrames(
+    input.image,
+    preview ? input.sources.slice(0, 1) : input.sources,
+    columns,
+    rows,
+    profile,
+  );
+  return (index: number) => {
+    const sample = samples[index];
+    if (!sample) return [];
+    if (props.atlasKey === "astroid-5") {
+      shadeRock(sample, columns, rows);
+      return sampledFrameToAscii(sample, columns, rows, {
+        ...profile,
+        tone: { ...profile.tone, shadowLift: 0.34, contrast: 0.94 },
+        structure: { ...profile.structure, edgeThreshold: 0.52 },
+      });
+    }
+    return sampledFrameToAscii(sample, columns, rows, profile);
+  };
 }
 
 export async function loadAsciiFrames(props: AsciiFrameRequest) {
-  const { image, sources } = await loadAsciiSources(props);
-
-  return convertSampledFrames(
-    sampleFrames(image, sources, props.columns, props.rows, props.profile),
-    props,
-  );
+  const input = await loadAsciiSources(props);
+  const render = makeFrameRenderer(props, input, false);
+  const frames: AsciiFrame[] = [];
+  const batch = Math.max(1, Math.round(props.profile.raster.framesPerYield));
+  for (let i = 0; i < input.sources.length; i++) {
+    frames.push(render(i));
+    if ((i + 1) % batch === 0 && i + 1 < input.sources.length)
+      await yieldToMainThread();
+  }
+  // The cached ASCII frames replace the per-sample lookup tables.
+  projectors.delete(getAsciiFrameCacheKey(props));
+  return frames;
 }
 
 /** Converts frame zero separately so animated art appears before its queue. */
 export async function loadAsciiPreviewFrame(props: AsciiFrameRequest) {
-  const { image, sources } = await loadAsciiSources(props);
-  const source = sources[0];
-
-  if (!source) {
-    return [];
-  }
-
-  const [sampled] = sampleFrames(
-    image,
-    [source],
-    props.columns,
-    props.rows,
-    props.profile,
-  );
-
-  return sampled
-    ? sampledFrameToAscii(sampled, props.columns, props.rows, props.profile)
-    : [];
+  const input = await loadAsciiSources(props);
+  if (!input.sources.length) return [];
+  return makeFrameRenderer(props, input, true)(0);
 }
 
 /** Intrinsic image size as React state; null until the image is decoded. */

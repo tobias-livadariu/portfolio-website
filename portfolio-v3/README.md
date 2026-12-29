@@ -136,9 +136,10 @@ planet type together.
 | 3D or ASCII star and planet density, depth, and motion | `src/scene/starfield/starfield.constants.ts`                |
 | 2D star and planet behavior                            | `src/scene/starfield2d/starfield2d.constants.ts`            |
 | Landing menu scale, position, and materials            | `src/scene/ui3d/main-menu.constants.ts`                     |
+| Header globe projection and material palettes          | `src/modals/components/ascii-globe.ts`                      |
 | Full-scene ASCII cell sizing                           | `src/scene/postprocessing/AsciiPass.ts`                     |
 | Portfolio-modal ASCII cell sizing                      | `src/scene/hooks/usePortfolioAsciiGlyphSize.ts`             |
-| Static planet and portrait ASCII conversion            | `src/modals/components/ascii-image-profiles.ts`             |
+| Portrait and raster ASCII conversion                   | `src/modals/components/ascii-image-profiles.ts`             |
 | Modal text and section-specific settings               | `src/modals/about/`, `resume/`, `portfolio/`, or `contact/` |
 | Terminal and modal styling                             | `src/modals/modals.css`                                     |
 

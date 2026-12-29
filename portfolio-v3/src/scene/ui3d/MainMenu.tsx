@@ -76,7 +76,16 @@ export default function MainMenu() {
     [CAMERA_PROPS.position[0], CAMERA_PROPS.position[1], LAYOUT.z],
     size,
   );
+  // Give the render selector room for camera drift and the rotating
+  // separator. Keep CHAR centred wherever both lower corners are clear.
+  const unit = visibleViewport.height / Math.max(1, size.height);
+  const gap = Math.max(16 * unit, visibleViewport.height * 0.055);
+  const beside = rail ? rail.left * unit - gap : Infinity;
+  const above = rail ? rail.top * unit - gap : Infinity;
+  const fitBeside = (beside - gap) / MODE_MENU_LAYOUT.localWidth;
+  const fitAbove = (above - gap) / MODE_MENU_LAYOUT.localHeight;
   const asciiScale = Math.min(
+    Math.max(0.01, fitBeside, fitAbove),
     (visibleViewport.width * (1 - MODE_MENU_LAYOUT.asciiMarginRatioX * 2)) /
       MODE_MENU_LAYOUT.localWidth,
     (visibleViewport.height * (1 - MODE_MENU_LAYOUT.asciiMarginRatioY * 2)) /
@@ -126,6 +135,11 @@ export default function MainMenu() {
         MODE_MENU_LAYOUT.asciiTopWhitespaceSideGapMultiplier,
     ),
   );
+  const overlapX = asciiHorizontalSideWhitespace + asciiMenuWidth - beside;
+  const overlapY = asciiTopWhitespace + asciiMenuHeight - above;
+  const intersects = overlapX > 0 && overlapY > 0;
+  const shiftLeft = intersects && fitBeside >= fitAbove ? overlapX : 0;
+  const shiftUp = intersects && fitBeside < fitAbove ? overlapY : 0;
   const twoDimensionalMarginLeft =
     twoDimensionalLayout.marginLeftPx * twoDimensionalWorldPerPixel;
   const twoDimensionalMarginTop =
@@ -144,10 +158,13 @@ export default function MainMenu() {
   const menuPosition =
     visualMode === "ascii"
       ? ([
-          CAMERA_PROPS.position[0] - MODE_MENU_LAYOUT.localCenterX * scale,
+          CAMERA_PROPS.position[0] -
+            MODE_MENU_LAYOUT.localCenterX * scale -
+            shiftLeft,
           CAMERA_PROPS.position[1] +
             visibleViewport.height / 2 -
-            asciiTopWhitespace -
+            asciiTopWhitespace +
+            shiftUp -
             MODE_MENU_LAYOUT.localTopY * scale,
           LAYOUT.z,
         ] as const)
