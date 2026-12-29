@@ -57,16 +57,16 @@ export const VOLUMETRIC_REFRAMES = {
     useDeterministicLayout: true,
     /* Glyph cells are coarse, so everything is drawn larger and the planets
        sit farther back to make room. */
-    starScale: 2.5,
-    planetScale: 2.35,
+    starScale: 3.2,
+    planetScale: 2.3,
     planetDepthOffset: -4.1,
     // Cancels the extra space the offset adds and then thins a little more:
     // ASCII draws about 8% fewer planets than DEEP on the same screen. 0.74
     // would match DEEP exactly at the current depth band and offset.
-    planetDensityScale: 0.68,
+    planetDensityScale: 0.78,
     // The enlarged sprites already crowd a phone; the full boost turns the
     // glyph field into one unbroken texture.
-    planetSmallScreenBoostScale: 0.4,
+    planetSmallScreenBoostScale: 0.3,
     // Dimmed so planets sit behind the menu's glyphs instead of fighting them.
     planetTint: "#a5afbf",
     planetMaxOpacity: 0.78,

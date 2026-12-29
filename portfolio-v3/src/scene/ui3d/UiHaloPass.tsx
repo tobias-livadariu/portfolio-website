@@ -636,20 +636,15 @@ export default function UiHaloPass() {
     const composer = new EffectComposer(gl);
     const haloPass = new UiHaloCompositePass(scene, camera, selectedObjects);
     const smaaPass = UI_HALO.smaaEnabled ? new SMAAPass() : null;
-    const asciiPass = new AsciiPass();
+    const asciiPass = visualMode === "ascii" ? new AsciiPass() : null;
     const outputPass = new OutputPass();
-
-    /* Initialize from the current mode as well as updating below. The camera
-       can be replaced without visualMode changing, which recreates this
-       composer and previously left a fresh ASCII pass disabled. */
-    asciiPass.enabled = visualMode === "ascii";
 
     composer.addPass(new UiSceneRenderPass(scene, camera));
     composer.addPass(haloPass);
     if (smaaPass) {
       composer.addPass(smaaPass);
     }
-    composer.addPass(asciiPass);
+    if (asciiPass) composer.addPass(asciiPass);
     composer.addPass(outputPass);
 
     composerRef.current = composer;
@@ -662,7 +657,7 @@ export default function UiHaloPass() {
       composer.dispose();
       haloPass.dispose();
       smaaPass?.dispose();
-      asciiPass.dispose();
+      asciiPass?.dispose();
       outputPass.dispose();
     };
   }, [camera, gl, scene, visualMode]);
