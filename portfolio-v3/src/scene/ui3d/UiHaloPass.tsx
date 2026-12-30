@@ -48,7 +48,7 @@ interface RenderableSnapshot {
   visible: boolean;
 }
 
-type MaskMaterialGetter = (object: Object3D) => MeshBasicMaterial;
+type MaskMaterialGetter = (object: Object3D) => Material;
 
 function createHaloMaterial(maskTexture: WebGLRenderTarget["texture"]) {
   return new ShaderMaterial({
@@ -340,6 +340,7 @@ class UiSceneRenderPass extends Pass {
 }
 
 class UiHaloCompositePass extends Pass {
+  readonly ascii: AsciiPass | null;
   private readonly clearColor = new Color();
   private readonly haloMaterial: ShaderMaterial;
   private readonly maskMaterials = new Map<number, MeshBasicMaterial>();
@@ -361,6 +362,7 @@ class UiHaloCompositePass extends Pass {
     renderScene: Scene,
     renderCamera: Camera,
     selectedObjects: Object3D[],
+    ascii: AsciiPass | null,
   ) {
     super();
 
@@ -377,7 +379,9 @@ class UiHaloCompositePass extends Pass {
     });
     this.haloMaterial = createHaloMaterial(this.maskTarget.texture);
     this.quad = new FullScreenQuad(this.haloMaterial);
-    this.needsSwap = true;
+    this.ascii = ascii;
+    this.needsSwap = !ascii;
+    if (ascii) ascii.setMenuMask(this.maskTarget.texture);
   }
 
   override setSize(width: number, height: number) {
@@ -426,7 +430,7 @@ class UiHaloCompositePass extends Pass {
     applyMaskSceneState(
       this.renderables,
       this.targetSet,
-      this.getMaskMaterial,
+      this.ascii?.maskMaterialFor ?? this.getMaskMaterial,
       this.snapshotPool,
       this.snapshots,
     );
@@ -441,6 +445,10 @@ class UiHaloCompositePass extends Pass {
       this.renderScene.background = previousBackground;
       renderer.setClearColor(this.clearColor, previousClearAlpha);
     }
+
+    // CHAR composites the mask and sky once per glyph. Leave the scene
+    // buffer intact and skip the pixel halo and the second UI draw.
+    if (this.ascii) return;
 
     this.haloMaterial.uniforms.inputTexture.value = readBuffer.texture;
     this.updateHaloBounds();
@@ -624,7 +632,7 @@ class UiHaloCompositePass extends Pass {
 }
 
 export default function UiHaloPass() {
-  const { gl, scene, camera, size } = useThree();
+  const { gl, scene, camera, size, viewport } = useThree();
   const { visualMode } = useBackgroundMode();
   const covered = useLandingMenuCovered();
   const composerRef = useRef<EffectComposer | null>(null);
@@ -634,17 +642,21 @@ export default function UiHaloPass() {
   useLayoutEffect(() => {
     const selectedObjects = maskTargetsRef.current;
     const composer = new EffectComposer(gl);
-    const haloPass = new UiHaloCompositePass(scene, camera, selectedObjects);
-    const smaaPass = UI_HALO.smaaEnabled ? new SMAAPass() : null;
     const asciiPass = visualMode === "ascii" ? new AsciiPass() : null;
-    const outputPass = new OutputPass();
+    const haloPass = new UiHaloCompositePass(
+      scene,
+      camera,
+      selectedObjects,
+      asciiPass,
+    );
+    const smaaPass = !asciiPass && UI_HALO.smaaEnabled ? new SMAAPass() : null;
+    const outputPass = asciiPass ?? new OutputPass();
 
     composer.addPass(new UiSceneRenderPass(scene, camera));
     composer.addPass(haloPass);
     if (smaaPass) {
       composer.addPass(smaaPass);
     }
-    if (asciiPass) composer.addPass(asciiPass);
     composer.addPass(outputPass);
 
     composerRef.current = composer;
@@ -657,7 +669,6 @@ export default function UiHaloPass() {
       composer.dispose();
       haloPass.dispose();
       smaaPass?.dispose();
-      asciiPass?.dispose();
       outputPass.dispose();
     };
   }, [camera, gl, scene, visualMode]);
@@ -669,13 +680,14 @@ export default function UiHaloPass() {
       return;
     }
 
-    composer.setPixelRatio(gl.getPixelRatio());
+    composer.setPixelRatio(visualMode === "ascii" ? 1 : viewport.dpr);
     composer.setSize(size.width, size.height);
-  }, [gl, size.height, size.width]);
+  }, [gl, size.height, size.width, viewport.dpr, visualMode]);
 
   /* The mode only flips while the transition overlay covers the screen, so
      the halo strength change is never visible as a pop. */
   useLayoutEffect(() => {
+    if (visualMode === "ascii") return;
     const tuning = UI_HALO_MODE_TUNING[visualMode];
 
     haloPassRef.current?.setHaloStrength(
@@ -695,6 +707,14 @@ export default function UiHaloPass() {
     // The scene pass already excludes the menu. Skip its mask, full-screen
     // composite and lettering together while a document covers the landing.
     haloPass.enabled = !covered;
+    if (haloPass.ascii) {
+      haloPass.ascii.menuVisible = !covered;
+      haloPass.ascii.setDisplaySize(
+        gl.domElement.width,
+        gl.domElement.height,
+        gl.getPixelRatio(),
+      );
+    }
     const root = !covered && scene.getObjectByName(UI_HALO.rootName);
 
     if (root) {

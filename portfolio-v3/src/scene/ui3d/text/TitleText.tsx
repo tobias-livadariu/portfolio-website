@@ -4,7 +4,7 @@ import type { Group } from "three";
 import type { ReadonlyVec3 } from "../../../types/geometry";
 import { THREE_FONTS } from "../../../theme/fonts";
 import {
-  ASCII_UI_MATERIAL,
+  ASCII_MENU,
   TEXT_GEOMETRY,
   TEXT_MATERIAL,
 } from "../main-menu.constants";
@@ -21,12 +21,7 @@ interface Props {
 export default function TitleText(props: Props) {
   const { offset, size, children, animationIndex } = props;
   const { visualMode } = useBackgroundMode();
-  const useAsciiMaterial =
-    visualMode === "ascii" &&
-    ASCII_UI_MATERIAL.enabled &&
-    ASCII_UI_MATERIAL.text.enabled;
-  const asciiFront = ASCII_UI_MATERIAL.text.front;
-  const asciiSide = ASCII_UI_MATERIAL.text.side;
+  const ascii = visualMode === "ascii";
   const groupRef = useRef<Group>(null);
 
   useAnimatedMenuPosition(groupRef, offset, animationIndex);
@@ -37,8 +32,9 @@ export default function TitleText(props: Props) {
         <Text3D
           font={THREE_FONTS.pressStart2p}
           size={size}
+          letterSpacing={ascii ? ASCII_MENU.titleTracking : 0}
           height={TEXT_GEOMETRY.height}
-          bevelEnabled
+          bevelEnabled={!ascii}
           bevelSize={TEXT_GEOMETRY.bevelSize}
           bevelThickness={TEXT_GEOMETRY.bevelThickness}
           bevelSegments={1}
@@ -47,42 +43,18 @@ export default function TitleText(props: Props) {
           {children}
           <meshStandardMaterial
             attach="material-0"
-            color={
-              useAsciiMaterial ? asciiFront.color : TEXT_MATERIAL.frontColor
-            }
-            emissive={
-              useAsciiMaterial
-                ? asciiFront.emissive
-                : TEXT_MATERIAL.frontEmissive
-            }
-            emissiveIntensity={
-              useAsciiMaterial
-                ? asciiFront.emissiveIntensity
-                : TEXT_MATERIAL.frontEmissiveIntensity
-            }
-            roughness={
-              useAsciiMaterial
-                ? asciiFront.roughness
-                : TEXT_MATERIAL.frontRoughness
-            }
+            color={TEXT_MATERIAL.frontColor}
+            emissive={TEXT_MATERIAL.frontEmissive}
+            emissiveIntensity={TEXT_MATERIAL.frontEmissiveIntensity}
+            roughness={TEXT_MATERIAL.frontRoughness}
             metalness={TEXT_MATERIAL.metalness}
           />
           <meshStandardMaterial
             attach="material-1"
-            color={useAsciiMaterial ? asciiSide.color : TEXT_MATERIAL.sideColor}
-            emissive={
-              useAsciiMaterial ? asciiSide.emissive : TEXT_MATERIAL.sideEmissive
-            }
-            emissiveIntensity={
-              useAsciiMaterial
-                ? asciiSide.emissiveIntensity
-                : TEXT_MATERIAL.sideEmissiveIntensity
-            }
-            roughness={
-              useAsciiMaterial
-                ? asciiSide.roughness
-                : TEXT_MATERIAL.sideRoughness
-            }
+            color={TEXT_MATERIAL.sideColor}
+            emissive={TEXT_MATERIAL.sideEmissive}
+            emissiveIntensity={TEXT_MATERIAL.sideEmissiveIntensity}
+            roughness={TEXT_MATERIAL.sideRoughness}
             metalness={TEXT_MATERIAL.metalness}
           />
         </Text3D>

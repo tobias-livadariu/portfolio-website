@@ -822,13 +822,13 @@ test("ASCII is DEEP re-framed: independent objects that differ only by the re-fr
     },
     ascii: {
       useDeterministicLayout: true,
-      starScale: 2.5,
-      planetScale: 2.35,
+      starScale: 3.2,
+      planetScale: 2.3,
       planetDepthOffset: -4.1,
-      planetDensityScale: 0.68,
-      planetSmallScreenBoostScale: 0.4,
+      planetDensityScale: 0.78,
+      planetSmallScreenBoostScale: 0.3,
       planetTint: "#a5afbf",
-      planetMaxOpacity: 0.58,
+      planetMaxOpacity: 0.78,
       planetFarTint: "#ffffff",
     },
   });
@@ -1118,6 +1118,16 @@ test("render menu selects every mode and refresh resets to 3D", async ({
   page,
 }) => {
   test.setTimeout(90_000);
+  // The DOM can finish its transition even if the WebGL output is blank.
+  const shaderErrors: string[] = [];
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      /shader|INVALID_FRAMEBUFFER/i.test(message.text())
+    ) {
+      shaderErrors.push(message.text());
+    }
+  });
   await page.addInitScript(() => {
     localStorage.setItem("portfolio:background-mode", "ascii");
   });
@@ -1156,6 +1166,7 @@ test("render menu selects every mode and refresh resets to 3D", async ({
   // accumulating several large GPU atlas transitions in one browser context.
   await expectModeReady("ascii");
   await expectModeReady("3d");
+  expect(shaderErrors).toEqual([]);
 
   await page.reload();
   await waitForStartupReveal(page);

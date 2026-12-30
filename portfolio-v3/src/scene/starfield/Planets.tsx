@@ -350,7 +350,80 @@ function createVirtualPlanets(
   return planets;
 }
 
+// Keep the shading in the sprite's local coordinates. Its painted highlight
+// already turns toward the orbit well, while the atlas scrolls underneath.
+const shadeAsciiSphere: MeshBasicMaterial["onBeforeCompile"] = (shader) => {
+  shader.vertexShader =
+    "varying vec2 vDisc;\n" +
+    shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+    vDisc = (uv * 2.0 - 1.0) / DISC_RADIUS;`,
+    );
+  shader.fragmentShader =
+    "varying vec2 vDisc;\n" +
+    shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      /* glsl */ `#include <map_fragment>
+    float r2 = dot(vDisc, vDisc);
+    float z = sqrt(max(0.0, 1.0 - r2));
+    #ifdef STELLAR_DISC
+      // Keep the bright loops outside the disc. Give the animated cyan
+      // plasma its own contrast and cool the limb without erasing the flares.
+      float corona = smoothstep(0.98, 1.12, r2);
+      // Widen the thin atlas filaments by one source texel so a moving
+      // loop still covers enough of a cell to register at phone sizes.
+      if (r2 > 1.04 && r2 < 2.6) {
+        vec2 d = 1.0 / vec2(textureSize(map, 0));
+        float neighbors = texture2D(map, vMapUv + vec2(d.x, 0.)).a
+          + texture2D(map, vMapUv - vec2(d.x, 0.)).a
+          + texture2D(map, vMapUv + vec2(0., d.y)).a
+          + texture2D(map, vMapUv - vec2(0., d.y)).a;
+        diffuseColor.a = max(diffuseColor.a, opacity * min(0.72, 0.44 * neighbors));
+      }
+      vec3 plasma = diffuseColor.rgb * vec3(0.61, 1.04, 1.28) * (0.26 + 1.06 * z * z);
+      vec3 flare = diffuse * vec3(0.55, 1.92, 2.4);
+      diffuseColor.rgb = mix(plasma, flare, corona);
+    #else
+      vec3 n = vec3(vDisc, z);
+      vec3 sun = normalize(vec3(-0.58, 0.58, 0.55));
+      float day = smoothstep(-0.12, 0.93, dot(n, sun));
+      float glint = pow(clamp(dot(n, normalize(sun + vec3(0., 0., 1.))), 0., 1.), 16.);
+      vec3 surface = diffuseColor.rgb * (0.19 + 0.99 * day);
+      surface += diffuse * (0.11 * glint + vec3(0.014, 0.036, 0.066) * (1.0 - z));
+      // Leave the rings outside the projected globe alone.
+      diffuseColor.rgb = mix(surface, diffuseColor.rgb, smoothstep(1.0, 1.09, r2));
+    #endif`,
+    );
+};
+
+// Preserve the cyan family but let the different plasma patterns range
+// from cool periwinkle to mint. Apply tints alongside the shared depth haze.
+const STELLAR_TINTS = [
+  "#dcffed",
+  "#d5ddff",
+  "#fff8d9",
+  "#b6fff8",
+  "#fff2ff",
+].map((hex) => new Color(hex));
+
+function asciiSphereMaterial(type: PlanetType, tuning: VolumetricPlanetTuning) {
+  const radius =
+    type === "gas-giant-2"
+      ? tuning.satellites.hostBodyRadius[type]
+      : PLANET_VISUAL_RADIUS[type];
+  if (type !== "star" && type !== "gas-giant-2" && radius !== 1) return;
+  return {
+    onBeforeCompile: shadeAsciiSphere,
+    defines: {
+      DISC_RADIUS: radius.toFixed(2),
+      ...(type === "star" && { STELLAR_DISC: 1 }),
+    },
+  };
+}
+
 interface PlanetSpriteProps {
+  ascii: boolean;
   atlas: PlanetAtlas;
   // Colour of a planet beyond the far end of the distance haze.
   farColor: Color;
@@ -481,6 +554,7 @@ function setOrbitPosition(
 }
 
 function PlanetSpriteInner({
+  ascii,
   atlas,
   farColor,
   fieldTuning,
@@ -511,6 +585,8 @@ function PlanetSpriteInner({
      clone on a render-mode swap: the module-level atlas cache intentionally
      keeps that shared GPU allocation alive for the page lifetime. */
   const texture = useMemo(() => atlas.texture.clone(), [atlas]);
+  const plasma = ascii && planet.planetType === "star";
+  const rate = plasma ? planet.frameRate * 0.72 : planet.frameRate;
   const planetWidth =
     atlas.frameWidth *
     tuning.pixelsToWorldUnit *
@@ -649,7 +725,7 @@ function PlanetSpriteInner({
     }
 
     const frameIndex =
-      Math.floor((elapsedSeconds + planet.frameTimeOffset) * planet.frameRate) %
+      Math.floor((elapsedSeconds + planet.frameTimeOffset) * rate) %
       atlas.frames.length;
     if (frameIndex !== lastFrameIndexRef.current) {
       const frame = atlas.frames[frameIndex];
@@ -715,6 +791,10 @@ function PlanetSpriteInner({
           1,
         ),
       );
+    if (plasma)
+      material.color.multiply(
+        STELLAR_TINTS[(atlas.variant - 1) % STELLAR_TINTS.length],
+      );
   });
 
   return (
@@ -727,6 +807,7 @@ function PlanetSpriteInner({
     >
       <meshBasicMaterial
         ref={materialRef}
+        {...(ascii && asciiSphereMaterial(planet.planetType, tuning))}
         map={texture}
         transparent
         opacity={initialOpacity}
@@ -861,7 +942,8 @@ export default function Planets({
 
         return (
           <PlanetSprite
-            key={planet.id}
+            key={`${mode}-${planet.id}`}
+            ascii={mode === "ascii"}
             atlas={atlas}
             farColor={farColor}
             fieldTuning={fieldTuning}

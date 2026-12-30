@@ -66,10 +66,15 @@ function BackgroundScene() {
   );
 }
 
+// CHAR's final glyph atlas is pixel-aligned. Avoid upscaling its strokes
+// from 1.5x on Retina displays. The 3D inputs still render at CSS size.
+const CHAR_DPR: [number, number] = [1, 2];
+
 export default function PortfolioCanvas() {
+  const { visualMode } = useBackgroundMode();
   return (
     <Canvas
-      dpr={CANVAS_DPR}
+      dpr={visualMode === "ascii" ? CHAR_DPR : CANVAS_DPR}
       fallback={
         <div aria-hidden="true" className="portfolio-canvas-fallback" />
       }
