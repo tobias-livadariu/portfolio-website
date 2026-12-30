@@ -759,15 +759,15 @@ test("ASCII transition assigns one timed slot per live glyph, including partial 
     expect(release.filter((p) => p === 0).length).toBeLessThan(
       grid.columns + grid.rows,
     );
-    expect(
-      arrival.every(
-        (t) =>
-          t >= 0 &&
-          t <
-            ASCII_GRAPH_TRANSITION.coverDurationMs +
-              BACKGROUND_TRANSITION.minCoveredHoldMs,
-      ),
-    ).toBe(true);
+    const { coverDurationMs, rampMs } = ASCII_GRAPH_TRANSITION;
+    expect(arrival.every((t) => t >= 0 && t <= coverDurationMs + rampMs)).toBe(
+      true,
+    );
+    // The graph should still be growing in the final quarter of the cover.
+    expect(arrival.some((t) => t > coverDurationMs * 0.75)).toBe(true);
+    // The return wave starts at the goal and travels back toward the control.
+    expect(release[0]).toBeLessThan(0.1);
+    expect(release[release.length - 1]).toBeGreaterThan(0.8);
     expect(strength.filter((s) => s === 1).length).toBe(field.nodes.length);
     expect(strength.some((s) => s > 0.4 && s < 1)).toBe(true);
   }
@@ -1170,6 +1170,32 @@ test("planet atlases load through a bounded, diversity-first queue", async ({
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+test("planet atlas views share pixels without triggering repeat uploads", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const shared = await page.evaluate(async () => {
+    const cache: typeof import("../../src/scene/starfield/planet-atlas-cache") =
+      await import(
+        new URL("src/scene/starfield/planet-atlas-cache.ts", document.baseURI)
+          .href
+      );
+    await cache.whenFirstPlanetAtlasReady();
+    const atlas = cache.getLoadedPlanetAtlases().values().next().value!;
+    const { source } = atlas.texture;
+    const version = source.version;
+    const first = atlas.createTextureView();
+    const next = atlas.createTextureView();
+    first.offset.x = 0.5;
+    return {
+      shared: first.source === source && next.source === source,
+      dirty: source.version !== version,
+      independent: next.offset.x === 0,
+    };
+  });
+  expect(shared).toEqual({ shared: true, dirty: false, independent: true });
+});
+
 test("late planet sheets wait for the hidden swap or the end of the reveal", async ({
   page,
 }) => {
@@ -1196,17 +1222,17 @@ test("late planet sheets wait for the hidden swap or the end of the reveal", asy
       document.querySelector<HTMLElement>(".bg-transition-overlay")?.dataset
         .phase ?? "idle";
     const seen: Record<string, { loaded: string; mounted?: string }> = {};
-    // Sprites clone the texture when they mount. Observe that first use
+    // Sprites request a texture view when they mount. Observe that first use
     // separately from the earlier publication into the shared cache.
     cache.subscribePlanetAtlases((atlases) => {
       for (const key of ["astroid-1", "black-hole-1"]) {
         const atlas = atlases.get(key);
         if (!atlas || seen[key]) continue;
         seen[key] = { loaded: phase() };
-        const clone = atlas.texture.clone.bind(atlas.texture);
-        atlas.texture.clone = () => {
+        const createView = atlas.createTextureView;
+        atlas.createTextureView = () => {
           seen[key].mounted ??= phase();
-          return clone();
+          return createView();
         };
       }
     });

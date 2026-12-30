@@ -138,9 +138,11 @@ export function BackgroundModeProvider({ children }: { children: ReactNode }) {
     }));
 
     const generation = ++coveredGenerationRef.current;
-    const waits: Promise<unknown>[] = [
-      delay(BACKGROUND_TRANSITION.minCoveredHoldMs),
-    ];
+    // CHAR's glyphs keep moving through the swap. Open as soon as its
+    // first composed frame is ready, keeping the pause for the other modes.
+    const waits: Promise<unknown>[] = [];
+    if (target !== "ascii")
+      waits.push(delay(BACKGROUND_TRANSITION.minCoveredHoldMs));
     const pending = pendingSceneReadyRef.current;
 
     if (pending && pending.mode === target) {

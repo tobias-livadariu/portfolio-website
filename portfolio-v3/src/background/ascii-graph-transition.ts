@@ -11,17 +11,17 @@ import { COLOR_PALETTE_STR } from "../theme/colors";
  * Nothing is hidden behind a blank cover. While the graph grows, the outgoing
  * scene glides to rest underneath, and each enclosed triangle dims it and
  * fills with characters. The resting scene is then held as a still, and the
- * same wave breaks the triangles away like shards of glass, uncovering the
+ * return wave breaks the triangles away from the goal, uncovering the
  * live ASCII scene.
  */
 export const ASCII_GRAPH_TRANSITION = {
   /* How long the graph takes to grow across the outgoing scene. Kept near
      the other two covers so the three transitions share a tempo; the
-     triangles' characters finish climbing during the hold. */
-  coverDurationMs: 720,
-  clearDurationMs: 760,
+     last junction lights up as the first CHAR frame is prepared. */
+  coverDurationMs: 610,
+  clearDurationMs: 645,
   // Typical distance between graph nodes at the reference viewport width.
-  nodeSpacingPx: 92,
+  nodeSpacingPx: 118,
   // Viewport width at which nodeSpacingPx applies exactly.
   referenceViewportWidthPx: 1_440,
   // Controls how gently graph dimensions respond to viewport width.
@@ -35,15 +35,15 @@ export const ASCII_GRAPH_TRANSITION = {
   // Random addition to every graph edge weight. Higher is more dendritic.
   edgeWeightJitter: 1.55,
   // Portion of the cover timeline at which Dijkstra reaches the top-left goal.
-  goalFoundProgress: 0.57,
+  goalFoundProgress: 0.93,
   // Shapes the top-left wave after the goal is reached. Below 1 moves quickly.
   explosionDistanceExponent: 0.82,
   // Progress span over which an enclosed triangular face grows to full size.
-  facePopProgressSpan: 0.105,
+  facePopProgressSpan: 0.075,
   // Cells near a triangle's edges release first and its center leaves last.
-  clearSpan: 0.085,
+  clearSpan: 0.057,
   faceOverdrawScale: 1.035,
-  rampMs: 115,
+  rampMs: 104,
   fillColors: [
     COLOR_PALETTE_STR.campfireAsh,
     COLOR_PALETTE_STR.campfireAshDark,

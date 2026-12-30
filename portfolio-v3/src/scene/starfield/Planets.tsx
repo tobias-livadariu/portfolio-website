@@ -578,11 +578,7 @@ function PlanetSpriteInner({
   const position = useMemo(() => new Vector3(), []);
   const worldLightDirection = useMemo(() => new Vector3(), []);
   const { camera, size } = useThree();
-  /* Every clone needs independent UV offsets for sprite animation, but clones
-     share the atlas Source and therefore one WebGLTexture. Do not dispose a
-     clone on a render-mode swap: the module-level atlas cache intentionally
-     keeps that shared GPU allocation alive for the page lifetime. */
-  const texture = useMemo(() => atlas.texture.clone(), [atlas]);
+  const texture = useMemo(() => atlas.createTextureView(), [atlas]);
   const plasma = ascii && planet.planetType === "star";
   const rate = plasma ? planet.frameRate * 0.72 : planet.frameRate;
   const planetWidth =

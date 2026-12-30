@@ -68,6 +68,7 @@ function createStill(
   canvas: HTMLCanvasElement,
   pixelRatio: number,
   capture: SceneStill | null,
+  veilAlpha: number,
 ) {
   const stillCanvas = document.createElement("canvas");
 
@@ -106,7 +107,7 @@ function createStill(
       still.globalCompositeOperation = "source-over";
     }
 
-    still.globalAlpha = TRANSITION_GRADE.veilAlpha;
+    still.globalAlpha = veilAlpha;
     still.fillStyle = TRANSITION_GRADE.veilColor;
     still.fillRect(0, 0, width, height);
     still.globalAlpha = 1;
@@ -264,6 +265,10 @@ export default function DiamondTransitionOverlay() {
       return front;
     };
 
+    // Give CHAR's fine strokes more contrast over the departing scene.
+    // The same grade must be baked into the still at the swap.
+    const veilAlpha =
+      targetMode === "ascii" ? 0.71 : TRANSITION_GRADE.veilAlpha;
     const getStill = () => {
       const existing = runtime.still;
 
@@ -275,7 +280,7 @@ export default function DiamondTransitionOverlay() {
         return existing;
       }
 
-      runtime.still = createStill(canvas, fit.pixelRatio, null);
+      runtime.still = createStill(canvas, fit.pixelRatio, null, veilAlpha);
       return runtime.still;
     };
 
@@ -365,7 +370,7 @@ export default function DiamondTransitionOverlay() {
 
         clearCanvas();
         ctx.fillStyle = TRANSITION_GRADE.veilColor;
-        ctx.globalAlpha = TRANSITION_GRADE.veilAlpha;
+        ctx.globalAlpha = veilAlpha;
         front.fillCovered(ctx, progress);
         ctx.globalAlpha = 1;
         front.renderCoverDetail(ctx, progress, getElapsed(now));
@@ -377,7 +382,12 @@ export default function DiamondTransitionOverlay() {
              translucent veil while the renderer changes resolution. */
           cancelCapture = captureSceneStill((capture) => {
             cancelCapture = null;
-            runtime.still = createStill(canvas, fit.pixelRatio, capture);
+            runtime.still = createStill(
+              canvas,
+              fit.pixelRatio,
+              capture,
+              veilAlpha,
+            );
             renderHold(front, performance.now());
             tint?.clearRect(0, 0, fit.width, fit.height);
             notifyCovered();

@@ -214,11 +214,7 @@ function PlanetSprite2DInner({
   const materialRef = useRef<MeshBasicMaterial>(null);
   const bodyRef = useRef<CircularPlanetBody | null>(null);
   const lastFrameIndexRef = useRef(-1);
-  /* UV transforms are per-planet, while the clone's atlas Source and its GPU
-     allocation are shared with 3D/ASCII. The atlas cache owns that source for
-     the page lifetime, so disposing clones here would force costly re-uploads
-     every time the user changes render mode. */
-  const texture = useMemo(() => atlas.texture.clone(), [atlas]);
+  const texture = useMemo(() => atlas.createTextureView(), [atlas]);
   const planetSize = atlas.frameWidth * planet.sizeScale;
   const apparentDepth =
     getNormalizedSizeScale(planet.sizeScale) * PLANETS_2D.apparentDepthRangePx;

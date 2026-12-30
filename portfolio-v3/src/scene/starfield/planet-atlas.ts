@@ -54,6 +54,7 @@ export interface PlanetAtlas {
   frames: PlanetFrame[];
   key: string;
   texture: Texture;
+  createTextureView: () => Texture;
   textureHeight: number;
   textureWidth: number;
   type: PlanetType;
@@ -77,13 +78,21 @@ export function getPlanetAtlasKeys() {
   );
 }
 
-function configureTexture(texture: Texture) {
+// The sprite owns its UV transform, but the decoded pixels never change.
+// Texture.clone() marks the shared source dirty, uploading the entire sheet
+// again on each mode swap. Initialize the view before sharing the source.
+function createPlanetTexture(source?: Texture["source"]) {
+  const texture = new Texture();
+  texture.flipY = false;
   texture.colorSpace = SRGBColorSpace;
   texture.generateMipmaps = false;
   texture.magFilter = NearestFilter;
   texture.minFilter = NearestFilter;
   texture.wrapS = ClampToEdgeWrapping;
   texture.wrapT = ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  if (source) texture.source = source;
+  return texture;
 }
 
 async function nextFrame() {
@@ -152,11 +161,8 @@ async function loadAtlas(
     return null;
   }
 
-  const texture = new Texture();
+  const texture = createPlanetTexture();
   texture.image = bitmap;
-  texture.flipY = false;
-  texture.needsUpdate = true;
-  configureTexture(texture);
 
   const animationKeys = atlasJson.animations[key] ?? [];
   const frames = animationKeys
@@ -183,6 +189,7 @@ async function loadAtlas(
     frames,
     key,
     texture,
+    createTextureView: () => createPlanetTexture(texture.source),
     textureHeight: atlasJson.meta.size.h,
     textureWidth: atlasJson.meta.size.w,
     type,
