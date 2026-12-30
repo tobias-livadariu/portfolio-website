@@ -1170,6 +1170,68 @@ test("planet atlases load through a bounded, diversity-first queue", async ({
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+test("late planet sheets wait for the hidden swap or the end of the reveal", async ({
+  page,
+}) => {
+  // Hold metadata for the first two sheets while the browser decodes the
+  // images. Release one during each visible half of the same transition.
+  const cover = Promise.withResolvers<void>();
+  const reveal = Promise.withResolvers<void>();
+  await page.route(/\/(astroid|black-hole)-1\.json$/, async (route) => {
+    const response = await route.fetch();
+    await (route.request().url().endsWith("astroid-1.json") ? cover : reveal)
+      .promise;
+    await route.fulfill({ response });
+  });
+  await page.goto("/");
+  await waitForStartupReveal(page);
+
+  const events = await page.evaluateHandle(async () => {
+    const cache: typeof import("../../src/scene/starfield/planet-atlas-cache") =
+      await import(
+        new URL("src/scene/starfield/planet-atlas-cache.ts", document.baseURI)
+          .href
+      );
+    const phase = () =>
+      document.querySelector<HTMLElement>(".bg-transition-overlay")?.dataset
+        .phase ?? "idle";
+    const seen: Record<string, { loaded: string; mounted?: string }> = {};
+    // Sprites clone the texture when they mount. Observe that first use
+    // separately from the earlier publication into the shared cache.
+    cache.subscribePlanetAtlases((atlases) => {
+      for (const key of ["astroid-1", "black-hole-1"]) {
+        const atlas = atlases.get(key);
+        if (!atlas || seen[key]) continue;
+        seen[key] = { loaded: phase() };
+        const clone = atlas.texture.clone.bind(atlas.texture);
+        atlas.texture.clone = () => {
+          seen[key].mounted ??= phase();
+          return clone();
+        };
+      }
+    });
+    return seen;
+  });
+  try {
+    await chooseMode(page, "ascii");
+    const overlay = page.locator(".bg-transition-overlay");
+    await expect(overlay).toHaveAttribute("data-phase", "covering");
+    cover.resolve();
+    await expect(overlay).toHaveAttribute("data-phase", "clearing");
+    reveal.resolve();
+    await expect(overlay).toHaveCount(0, { timeout: 15000 });
+    await expect
+      .poll(() => events.jsonValue())
+      .toEqual({
+        "astroid-1": { loaded: "covering", mounted: "covered" },
+        "black-hole-1": { loaded: "clearing", mounted: "idle" },
+      });
+  } finally {
+    cover.resolve();
+    reveal.resolve();
+  }
+});
+
 test("render menu selects every mode and refresh resets to 3D", async ({
   page,
 }) => {

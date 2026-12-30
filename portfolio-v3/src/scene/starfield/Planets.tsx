@@ -1,5 +1,5 @@
 import { getSceneElapsedSeconds } from "../scene-time";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { Mesh, MeshBasicMaterial } from "three";
 import { Color, PlaneGeometry, Quaternion, Vector3 } from "three";
@@ -34,10 +34,9 @@ import {
 } from "./starfield.math";
 import { getPlanetAtlasKeys, type PlanetAtlas } from "./planet-atlas";
 import {
-  ensurePlanetAtlasesLoading,
-  subscribePlanetAtlases,
-} from "./planet-atlas-cache";
-import { useBackgroundMode } from "../../background/background-mode-core";
+  useScenePlanetAtlases,
+  type PlanetAppearance,
+} from "./use-scene-planet-atlases";
 
 const FULL_TURN_RADIANS = Math.PI * 2;
 const DEGREES_TO_RADIANS = Math.PI / 180;
@@ -433,8 +432,7 @@ interface PlanetSpriteProps {
   // Colour of a planet nearer than the start of the distance haze.
   nearColor: Color;
   planet: VirtualPlanet;
-  // True when the sprite should skip its fade-in and appear at full strength.
-  startsVisible: boolean;
+  appearance: PlanetAppearance;
   tuning: VolumetricPlanetTuning;
 }
 
@@ -561,7 +559,7 @@ function PlanetSpriteInner({
   hostAtlas,
   nearColor,
   planet,
-  startsVisible,
+  appearance,
   tuning,
 }: PlanetSpriteProps) {
   const meshRef = useRef<Mesh>(null);
@@ -571,7 +569,7 @@ function PlanetSpriteInner({
      straight away: its fade-in would otherwise still be running when the
      transition uncovers it, leaving large planets see-through. */
   const [initialOpacity] = useState(() =>
-    startsVisible ? tuning.maxOpacity : 0,
+    appearance === "ready" ? tuning.maxOpacity : 0,
   );
   const lastFrameIndexRef = useRef(-1);
   const spriteRotationRef = useRef<number | null>(null);
@@ -776,10 +774,12 @@ function PlanetSpriteInner({
     spriteRotationRef.current = spriteRotation;
     mesh.rotateZ(spriteRotation);
 
-    material.opacity = Math.min(
-      tuning.maxOpacity,
-      material.opacity + delta / tuning.fadeInSeconds,
-    );
+    if (appearance === "fade") {
+      material.opacity = Math.min(
+        tuning.maxOpacity,
+        material.opacity + delta / tuning.fadeInSeconds,
+      );
+    }
     material.color
       .copy(nearColor)
       .lerp(
@@ -826,8 +826,6 @@ function PlanetSpriteInner({
 
 const PlanetSprite = memo(PlanetSpriteInner);
 
-const EMPTY_ATLAS_MAP: ReadonlyMap<string, PlanetAtlas> = new Map();
-
 /* Session populations are sampled once, then retained across 2D detours and
    repeat 3D/ASCII transitions. Atlas textures remain in their existing shared
    cache; changing modes never starts another fetch or decode queue. */
@@ -857,10 +855,7 @@ export default function Planets({
   fieldTuning: VolumetricStarfieldTuning;
   mode: VolumetricStarfieldMode;
 }) {
-  const { isInitialRevealComplete, phase } = useBackgroundMode();
-  /* True while a render-mode transition has the scene covered. The first
-     load is not one: there the planets fade in as their art arrives. */
-  const isCoveredByTransition = isInitialRevealComplete && phase !== "idle";
+  const { atlasMap, appearance } = useScenePlanetAtlases();
   const size = useThree((state) => state.size);
   const tuning = fieldTuning.planets;
   /* How many of the sampled planets this screen draws: the configured density
@@ -891,37 +886,12 @@ export default function Planets({
     () => getVirtualPlanets(mode, fieldTuning),
     [fieldTuning, mode],
   );
-  const [atlasMap, setAtlasMap] =
-    useState<ReadonlyMap<string, PlanetAtlas>>(EMPTY_ATLAS_MAP);
   const nearColor = useMemo(() => new Color(tuning.tint), [tuning.tint]);
   const farColor = useMemo(
     () =>
       new Color(tuning.tint).multiply(new Color(tuning.depthShading.farTint)),
     [tuning.depthShading.farTint, tuning.tint],
   );
-
-  useEffect(() => {
-    /* Stars are sufficient to compose and reveal the first real background
-       frame. Admit oversized atlas decode/upload work only after that reveal;
-       planets already fade in progressively as each atlas is published. */
-    if (!isInitialRevealComplete) {
-      return;
-    }
-
-    ensurePlanetAtlasesLoading();
-
-    return subscribePlanetAtlases((atlas) => {
-      setAtlasMap((previous) => {
-        if (previous.has(atlas.key)) {
-          return previous;
-        }
-
-        const next = new Map(previous);
-        next.set(atlas.key, atlas);
-        return next;
-      });
-    });
-  }, [isInitialRevealComplete]);
 
   return (
     <group>
@@ -950,7 +920,7 @@ export default function Planets({
             hostAtlas={hostAtlas}
             nearColor={nearColor}
             planet={planet}
-            startsVisible={isCoveredByTransition}
+            appearance={appearance}
             tuning={tuning}
           />
         );

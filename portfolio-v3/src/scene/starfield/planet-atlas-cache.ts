@@ -5,9 +5,9 @@ import { loadPlanetAtlases, type PlanetAtlas } from "./planet-atlas";
    the page lifetime and are never disposed here — matching the steady-state
    memory cost the 3D starfield already had. */
 
-type AtlasListener = (atlas: PlanetAtlas) => void;
+type AtlasListener = (atlases: ReadonlyMap<string, PlanetAtlas>) => void;
 
-const loadedAtlases = new Map<string, PlanetAtlas>();
+let loadedAtlases = new Map<string, PlanetAtlas>();
 const listeners = new Set<AtlasListener>();
 
 let loadingStarted = false;
@@ -32,12 +32,14 @@ export function ensurePlanetAtlasesLoading() {
 
   loadingStarted = true;
   void loadPlanetAtlases((atlas) => {
-    loadedAtlases.set(atlas.key, atlas);
+    // Scenes can hold a previous snapshot while the next sheets decode.
+    // Copy only the index, never the textures.
+    loadedAtlases = new Map(loadedAtlases).set(atlas.key, atlas);
     resolveFirstAtlas?.();
     resolveFirstAtlas = null;
 
     for (const listener of listeners) {
-      listener(atlas);
+      listener(loadedAtlases);
     }
   })
     .catch((error) => {
@@ -54,14 +56,10 @@ export function getLoadedPlanetAtlases(): ReadonlyMap<string, PlanetAtlas> {
   return loadedAtlases;
 }
 
-/* Replays already-loaded atlases synchronously so late subscribers (e.g. the
-   2D starfield mounting after the 3D one finished loading) catch up. */
+/* Catch up in one update, even if several sheets arrived during a wipe. */
 export function subscribePlanetAtlases(listener: AtlasListener) {
   listeners.add(listener);
-
-  for (const atlas of loadedAtlases.values()) {
-    listener(atlas);
-  }
+  listener(loadedAtlases);
 
   return () => {
     listeners.delete(listener);

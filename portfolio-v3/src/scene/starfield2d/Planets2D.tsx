@@ -1,5 +1,5 @@
 import { getSceneElapsedSeconds, getSceneTimeScale } from "../scene-time";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { Mesh, MeshBasicMaterial } from "three";
 import { PlaneGeometry } from "three";
@@ -8,9 +8,9 @@ import {
   type PlanetAtlas,
 } from "../starfield/planet-atlas";
 import {
-  ensurePlanetAtlasesLoading,
-  subscribePlanetAtlases,
-} from "../starfield/planet-atlas-cache";
+  useScenePlanetAtlases,
+  type PlanetAppearance,
+} from "../starfield/use-scene-planet-atlases";
 import { clamp, lerp, sampleNormal } from "../starfield/starfield.math";
 import { getTwoDimensionalMenuExclusionRadiusPx } from "../ui3d/main-menu.constants";
 import { PLANETS_2D } from "./starfield2d.constants";
@@ -159,6 +159,7 @@ function createBody(
   planet: VirtualPlanet2D,
   planetSize: number,
   viewportHeight: number,
+  fadeIn: boolean,
 ): CircularPlanetBody {
   const angularSpeed = getOrbitAngularSpeed(planet.sizeScale);
   const fadeDurationSeconds =
@@ -173,9 +174,8 @@ function createBody(
       planetSize * 0.5,
       viewportHeight,
     ) - Math.max(fadeLeadRadians, paddingLeadRadians);
-  /* Treat the random angle as elapsed orbit phase measured from a safe
-     offscreen point. This starts with an evenly distributed field while
-     guaranteeing every partially transparent planet is still off screen. */
+  /* Cached art starts at its natural orbital phase, past the fade for
+     anything on screen. Only sheets arriving after the reveal start at zero. */
   const initialPhaseRadians = planet.spawnAngle;
   const prewarmedAlpha = Math.min(
     1,
@@ -184,7 +184,7 @@ function createBody(
   );
 
   return {
-    alpha: prewarmedAlpha,
+    alpha: fadeIn ? 0 : prewarmedAlpha,
     angle: safeOffscreenSpawnAngle + initialPhaseRadians,
     angularSpeed,
     radius: planet.spawnRadius,
@@ -196,6 +196,7 @@ function createBody(
 }
 
 interface PlanetSprite2DProps {
+  appearance: PlanetAppearance;
   atlas: PlanetAtlas;
   planet: VirtualPlanet2D;
   viewportHeight: number;
@@ -203,6 +204,7 @@ interface PlanetSprite2DProps {
 }
 
 function PlanetSprite2DInner({
+  appearance,
   atlas,
   planet,
   viewportHeight,
@@ -222,7 +224,12 @@ function PlanetSprite2DInner({
     getNormalizedSizeScale(planet.sizeScale) * PLANETS_2D.apparentDepthRangePx;
 
   if (bodyRef.current === null) {
-    bodyRef.current = createBody(planet, planetSize, viewportHeight);
+    bodyRef.current = createBody(
+      planet,
+      planetSize,
+      viewportHeight,
+      appearance !== "ready",
+    );
   }
 
   useFrame((_, delta) => {
@@ -236,8 +243,7 @@ function PlanetSprite2DInner({
 
     const deltaSeconds = Math.min(delta, 1 / 30);
 
-    /* Orbital motion follows the scene clock, so it slows to rest and resumes
-       with the rest of the scene; the fade-in below stays on real time. */
+    // Orbital motion follows the shared scene clock.
     body.angle =
       (body.angle + body.angularSpeed * deltaSeconds * getSceneTimeScale()) %
       (Math.PI * 2);
@@ -245,10 +251,12 @@ function PlanetSprite2DInner({
       body.angle +
       (PLANETS_2D.lightFacingRotationOffsetDegrees * Math.PI) / 180;
 
-    body.alpha = Math.min(
-      1,
-      body.alpha + deltaSeconds * PLANETS_2D.fadeInAlphaPerSecond,
-    );
+    if (appearance !== "frozen") {
+      body.alpha = Math.min(
+        1,
+        body.alpha + deltaSeconds * PLANETS_2D.fadeInAlphaPerSecond,
+      );
+    }
 
     const x = Math.cos(body.angle) * body.radius;
     const y = Math.sin(body.angle) * body.radius;
@@ -310,6 +318,7 @@ function PlanetSprite2DInner({
 const PlanetSprite2D = memo(PlanetSprite2DInner);
 
 interface PlanetSlot2DProps {
+  appearance: PlanetAppearance;
   atlasMap: ReadonlyMap<string, PlanetAtlas>;
   planet: VirtualPlanet2D;
   viewportHeight: number;
@@ -317,12 +326,16 @@ interface PlanetSlot2DProps {
 }
 
 function PlanetSlot2D({
+  appearance,
   atlasMap,
   planet,
   viewportHeight,
   viewportWidth,
 }: PlanetSlot2DProps) {
   const atlas = atlasMap.get(planet.assetKey);
+  // Resizing rebuilds the orbit layout. Already populated slots should
+  // keep their normal brightness instead of repeating the loading fade.
+  const [preloaded] = useState(Boolean(atlas));
 
   if (!atlas) {
     return null;
@@ -330,6 +343,7 @@ function PlanetSlot2D({
 
   return (
     <PlanetSprite2D
+      appearance={preloaded && appearance === "fade" ? "ready" : appearance}
       atlas={atlas}
       planet={planet}
       viewportHeight={viewportHeight}
@@ -338,37 +352,20 @@ function PlanetSlot2D({
   );
 }
 
-const EMPTY_ATLAS_MAP: ReadonlyMap<string, PlanetAtlas> = new Map();
-
 export default function Planets2D() {
   const { size } = useThree();
-  const [atlasMap, setAtlasMap] =
-    useState<ReadonlyMap<string, PlanetAtlas>>(EMPTY_ATLAS_MAP);
+  const { atlasMap, appearance } = useScenePlanetAtlases();
   const planets = useMemo(
     () => createVirtualPlanets2D(size.width, size.height),
     [size.width, size.height],
   );
-  useEffect(() => {
-    ensurePlanetAtlasesLoading();
-
-    return subscribePlanetAtlases((atlas) => {
-      setAtlasMap((previous) => {
-        if (previous.has(atlas.key)) {
-          return previous;
-        }
-
-        const next = new Map(previous);
-        next.set(atlas.key, atlas);
-        return next;
-      });
-    });
-  }, []);
 
   return (
     <group position={[-size.width / 2, size.height / 2, 0]}>
       {planets.map((planet) => {
         return (
           <PlanetSlot2D
+            appearance={appearance}
             atlasMap={atlasMap}
             planet={planet}
             key={`${size.width}x${size.height}-${planet.id}`}
