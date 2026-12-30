@@ -2,10 +2,11 @@ import { COLOR_PALETTE_STR } from "../theme/colors";
 import {
   ASCII_GRAPH_TRANSITION,
   buildAsciiTransitionField,
-  drawAsciiTransitionGraph,
   type AsciiTransitionFace,
   type AsciiTransitionField,
 } from "./ascii-graph-transition";
+import { getAsciiGrid, type AsciiGrid } from "../utility/ascii-grid";
+import { createCellEraser, createCellLayer } from "./ascii-transition-cells";
 import type { BackgroundMode, SeedPoint } from "./background-mode-core";
 import {
   buildDiamondField,
@@ -208,9 +209,9 @@ export const STARTUP_REVEAL = {
 const DIAMOND_EDGE = {
   // Stair-stepped outline that flashes on a diamond while it pops.
   color: COLOR_PALETTE_STR.campfireAshDark,
-  alpha: 0.6,
-  // One stair wide, so the outline sits on the same grid as the stairs.
-  lineWidthPx: 4,
+  alpha: 0.51,
+  // Just shy of a whole stair to keep adjacent outlines separate.
+  lineWidthPx: 3,
   /* Square dots mark the lattice's corners around a popping diamond, so the
      front of the flood is drawn as a dotted grid. */
   dotColor: COLOR_PALETTE_STR.campfireAsh,
@@ -255,8 +256,9 @@ function easeOutCubic(value: number) {
   return 1 - (1 - value) ** 3;
 }
 
-function easeInCubic(value: number) {
-  return value ** 3;
+function smoothstep(value: number) {
+  const t = clamp01(value);
+  return t * t * (3 - 2 * t);
 }
 
 function easeInQuad(value: number) {
@@ -300,21 +302,19 @@ const easeStandard = cubicBezier(0.35, 0.2, 0.45, 1);
 
 /* Adds one face, scaled about its centre, to the current path. Faces are
    always wound the same way, so overlapping faces fill as one shape instead
-   of cancelling where they overlap. `reverse` winds a face the other way,
-   so a reversed face inside a normal one leaves a hole. */
+   of cancelling where they overlap. */
 function traceFace(
   ctx: CanvasRenderingContext2D,
   field: AsciiTransitionField,
   face: AsciiTransitionFace,
   scale: number,
-  reverse = false,
 ) {
   const a = field.nodes[face.a];
   let b = field.nodes[face.b];
   let c = field.nodes[face.c];
   const isClockwise = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0;
 
-  if (isClockwise !== reverse) {
+  if (isClockwise) {
     [b, c] = [c, b];
   }
 
@@ -336,420 +336,54 @@ function traceFace(
   ctx.closePath();
 }
 
-// One character of a triangle's fill.
-interface FaceFillCell {
-  // Strength of the whole triangle this character belongs to, 0 to 1.
-  brightness: number;
-  color: string;
-  face: number;
-  // Glyph currently drawn, as an index into the glyph ramp; -1 is none.
-  shown: number;
-  // When this character starts climbing, in ms from the transition's start.
-  startMs: number;
-  // The glyph it climbs to.
-  target: number;
-  x: number;
-  y: number;
-}
-
-/* Lays a character grid over the screen and keeps the characters that sit
-   inside a triangle, clear of its edges. */
-function createFaceFillCells(field: AsciiTransitionField) {
-  const tuning = ASCII_GRAPH_TRANSITION;
-  const fill = tuning.faceFill;
-  const fontPx = fill.fontPx * field.responsiveScale;
-  const cellWidth = fontPx * fill.cellWidthEm;
-  const cellHeight = fontPx * fill.cellHeightEm;
-  const inset = fill.insetPx * field.responsiveScale;
-  const lastGlyph = tuning.glyphs.length - 1;
-  /* A triangle's fill begins the moment the triangle has finished closing. */
-  const closeScale = tuning.coverDurationMs / (1 + tuning.facePopProgressSpan);
-  const cells: FaceFillCell[] = [];
-
-  field.faces.forEach((face, faceIndex) => {
-    const a = field.nodes[face.a];
-    const b = field.nodes[face.b];
-    const c = field.nodes[face.c];
-    const edges = [
-      [a, b],
-      [b, c],
-      [c, a],
-    ] as const;
-    const winding =
-      (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0 ? -1 : 1;
-    const closedMs =
-      (face.coverProgress + tuning.facePopProgressSpan) * closeScale;
-    const brightness =
-      fill.minShardBrightness + Math.random() * (1 - fill.minShardBrightness);
-    const color = fill.colors[Math.floor(Math.random() * fill.colors.length)];
-    const firstColumn = Math.floor(Math.min(a.x, b.x, c.x) / cellWidth);
-    const lastColumn = Math.floor(Math.max(a.x, b.x, c.x) / cellWidth);
-    const firstRow = Math.floor(Math.min(a.y, b.y, c.y) / cellHeight);
-    const lastRow = Math.floor(Math.max(a.y, b.y, c.y) / cellHeight);
-
-    for (let row = firstRow; row <= lastRow; row += 1) {
-      for (let column = firstColumn; column <= lastColumn; column += 1) {
-        const x = (column + 0.5) * cellWidth;
-        const y = (row + 0.5) * cellHeight;
-
-        if (x < 0 || y < 0 || x > field.width || y > field.height) {
-          continue;
-        }
-
-        /* Distance from each edge, positive on the inside. */
-        const isClearOfEdges = edges.every(([from, to]) => {
-          const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-          const distance =
-            (winding *
-              ((to.x - from.x) * (y - from.y) -
-                (to.y - from.y) * (x - from.x))) /
-            length;
-
-          return distance >= inset;
-        });
-
-        if (!isClearOfEdges) {
-          continue;
-        }
-
-        const density = Math.random();
-
-        cells.push({
-          brightness,
-          color,
-          face: faceIndex,
-          shown: -1,
-          startMs: closedMs + Math.random() * fill.staggerMs,
-          // Mostly dense glyphs, with a few lighter ones for texture.
-          target: lastGlyph - Math.floor(density * density * 5),
-          x,
-          y,
-        });
-      }
-    }
-  });
-
-  return { cellHeight, cellWidth, cells, fontPx };
-}
-
 function createAsciiFront(
   width: number,
   height: number,
   seed: SeedPoint,
+  ratio: number,
 ): TransitionFront {
   const tuning = ASCII_GRAPH_TRANSITION;
-  const fill = tuning.faceFill;
   const field = buildAsciiTransitionField(width, height, seed.x, seed.y);
-  const glyphs = tuning.glyphs;
-  const { cellHeight, cellWidth, cells, fontPx } = createFaceFillCells(field);
-  /* Stretches progress slightly so the last faces finish exactly at 1. */
-  const getFaceProgress = (progress: number) =>
-    progress * (1 + tuning.facePopProgressSpan);
-  /* How far a face is through closing (cover) or breaking away (clear). */
-  const getFacePop = (face: AsciiTransitionFace, progress: number) =>
-    clamp01(
-      (getFaceProgress(progress) - face.coverProgress) /
-        tuning.facePopProgressSpan,
-    );
-  /* The clear runs the same wave on its own clock. Nearly every triangle is
-     reached well before the wave's nominal end, so the clear is stretched
-     to finish exactly when the last triangle has broken away, with no
-     empty tail, and each triangle takes longer to break than it took to
-     close, so the eye can follow a shard leaving. */
-  const lastFaceArrival = field.faces.reduce(
-    (latest, face) => Math.max(latest, face.coverProgress),
-    0,
+  const grid = getAsciiGrid(
+    Math.floor(width * ratio),
+    Math.floor(height * ratio),
+    ratio,
   );
-  /* It also starts at the first triangle's arrival, so the first shard
-     begins to break on the clear's first frame. */
-  const firstFaceArrival = field.faces.reduce(
-    (earliest, face) => Math.min(earliest, face.coverProgress),
-    lastFaceArrival,
-  );
-  const clearPopSpan =
-    tuning.clearFacePopProgressSpan *
-    Math.min(
-      1,
-      field.responsiveScale ** tuning.clearFacePopNarrowScreenExponent,
-    );
-  const getClearWave = (progress: number) =>
-    firstFaceArrival +
-    progress * (lastFaceArrival + clearPopSpan - firstFaceArrival);
-  const getBreakPop = (face: AsciiTransitionFace, progress: number) =>
-    progress >= 1
-      ? 1
-      : clamp01((getClearWave(progress) - face.coverProgress) / clearPopSpan);
-  /* How much of a breaking triangle is still there, as a scale about its
-     centre. It holds near full size while cracks open around it, then
-     shrinks away. A piece too small to read as a shard is dropped. */
-  const narrowness = clamp01(
-    (1 - field.responsiveScale) / (1 - tuning.minimumResponsiveScale),
-  );
-  const smallestShardScale =
-    tuning.smallestShardScale +
-    (tuning.smallestShardScaleNarrow - tuning.smallestShardScale) * narrowness;
-  const getShardScale = (pop: number) => {
-    const scale = 1 - easeInCubic(pop);
-
-    return scale > smallestShardScale ? scale : 0;
-  };
-  /* Adds to the current path everything a breaking triangle has lost: the
-     whole triangle with the surviving shard left as a hole. */
-  const traceBroken = (
-    ctx: CanvasRenderingContext2D,
-    face: AsciiTransitionFace,
-    pop: number,
-  ) => {
-    const shardScale = pop >= 1 ? 0 : getShardScale(pop);
-
-    traceFace(ctx, field, face, tuning.faceOverdrawScale);
-
-    if (shardScale > 0) {
-      traceFace(ctx, field, face, shardScale, true);
-    }
-  };
-  const isBreaking = new Uint8Array(field.faces.length);
-  const isBroken = new Uint8Array(field.faces.length);
-  /* The characters live on their own canvas. Only a character whose glyph
-     has just changed is redrawn, so a screen full of them stays cheap. */
-  let fillLayer: CanvasRenderingContext2D | null = null;
-  let pendingCells = cells.length;
-
-  const drawFill = (ctx: CanvasRenderingContext2D, elapsedMs: number) => {
-    if (!fillLayer) {
-      const canvas = document.createElement("canvas");
-
-      canvas.width = ctx.canvas.width;
-      canvas.height = ctx.canvas.height;
-      fillLayer = canvas.getContext("2d");
-
-      if (fillLayer) {
-        fillLayer.setTransform(ctx.getTransform());
-        fillLayer.font = `700 ${fontPx}px "Iosevka Term Web", monospace`;
-        fillLayer.textAlign = "center";
-        fillLayer.textBaseline = "middle";
-      }
-    }
-
-    if (!fillLayer) {
-      return;
-    }
-
-    if (pendingCells > 0) {
-      for (const cell of cells) {
-        if (cell.shown >= cell.target || isBreaking[cell.face]) {
-          continue;
-        }
-
-        const ramp = (elapsedMs - cell.startMs) / fill.rampMs;
-
-        if (ramp <= 0) {
-          continue;
-        }
-
-        const glyphIndex = Math.min(
-          cell.target,
-          Math.floor(ramp * (cell.target + 1)),
-        );
-
-        if (glyphIndex === cell.shown) {
-          continue;
-        }
-
-        cell.shown = glyphIndex;
-        if (glyphIndex >= cell.target) {
-          pendingCells -= 1;
-        }
-
-        fillLayer.clearRect(
-          cell.x - cellWidth * 0.5,
-          cell.y - cellHeight * 0.5,
-          cellWidth,
-          cellHeight,
-        );
-        fillLayer.globalAlpha =
-          cell.brightness *
-          (fill.minAlpha +
-            (fill.maxAlpha - fill.minAlpha) *
-              (glyphIndex / (glyphs.length - 1)));
-        fillLayer.fillStyle = cell.color;
-        fillLayer.fillText(glyphs[glyphIndex], cell.x, cell.y);
-      }
-    }
-
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(fillLayer.canvas, 0, 0);
-    ctx.restore();
-  };
-
+  const layer = createCellLayer(field, grid, ratio);
   return {
     width,
     height,
     coverDurationMs: tuning.coverDurationMs,
     clearDurationMs: tuning.clearDurationMs,
     fillCovered(ctx, progress) {
+      if (progress >= 1) {
+        ctx.fillRect(0, 0, width, height);
+        return;
+      }
       ctx.beginPath();
       for (const face of field.faces) {
-        const pop = getFacePop(face, progress);
-
-        if (pop > 0) {
-          /* A closing triangle starts slowly and lands fast. Easing the
-             other way leaves it almost full-size for most of its pop, with
-             hairline gaps of bright live scene around it. */
+        const pop = clamp01(
+          (progress * (1 + tuning.facePopProgressSpan) - face.coverProgress) /
+            tuning.facePopProgressSpan,
+        );
+        if (pop > 0)
           traceFace(
             ctx,
             field,
             face,
             easeInQuad(pop) * tuning.faceOverdrawScale,
           );
-        }
       }
       ctx.fill();
     },
-    renderCoverDetail(ctx, progress, elapsedMs) {
-      drawFill(ctx, elapsedMs);
-
-      /* Sparks on the nodes the search has just reached: they mark the
-         front of the spreading graph, starting at the control. */
-      const spark = tuning.nodeSpark;
-      const sparkSize = spark.sizePx * field.responsiveScale;
-
-      ctx.fillStyle = spark.color;
-      for (const node of field.nodes) {
-        const age = (progress - node.startProgress) / spark.lifeProgress;
-
-        if (age < 0 || age >= 1) {
-          continue;
-        }
-
-        const size = sparkSize * (1 - 0.4 * age);
-
-        ctx.globalAlpha = 1 - age;
-        ctx.fillRect(
-          Math.round(node.x - size * 0.5),
-          Math.round(node.y - size * 0.5),
-          Math.round(size),
-          Math.round(size),
-        );
-      }
-      ctx.globalAlpha = 1;
-
-      /* The graph is at full strength while it grows, then settles. */
-      const settle = clamp01(
-        (progress - (1 - tuning.graphSettleProgressSpan)) /
-          tuning.graphSettleProgressSpan,
-      );
-
-      drawAsciiTransitionGraph(
-        ctx,
-        field,
-        progress,
-        elapsedMs,
-        false,
-        1 - (1 - tuning.settledGraphStrength) * settle,
-      );
+    renderCoverDetail(ctx, _progress, elapsedMs) {
+      layer.paint(ctx, elapsedMs);
     },
     animatesHold: true,
-    renderHold(ctx, elapsedMs) {
-      drawFill(ctx, elapsedMs);
-      drawAsciiTransitionGraph(
-        ctx,
-        field,
-        1,
-        elapsedMs,
-        false,
-        tuning.settledGraphStrength,
-      );
-    },
-    erase(still, progress) {
-      /* Each triangle breaks away as a shard: cracks open along its edges
-         and the piece of old picture, with its characters, shrinks into its
-         centre and is gone. The same shape is cut from the still and from
-         the fill. */
-      const targets = fillLayer ? [still, fillLayer] : [still];
-
-      for (const target of targets) {
-        target.save();
-        target.globalCompositeOperation = "destination-out";
-        target.globalAlpha = 1;
-        target.fillStyle = "#000000";
-        target.beginPath();
-      }
-
-      field.faces.forEach((face, index) => {
-        if (isBroken[index]) {
-          return;
-        }
-
-        const pop = getBreakPop(face, progress);
-
-        if (pop <= 0) {
-          return;
-        }
-
-        isBreaking[index] = 1;
-        if (pop >= 1) {
-          isBroken[index] = 1;
-        }
-
-        for (const target of targets) {
-          traceBroken(target, face, pop);
-        }
-      });
-
-      for (const target of targets) {
-        target.fill();
-        target.restore();
-      }
-    },
+    renderHold: layer.paint,
+    erase: layer.erase,
     renderClear(ctx, progress, elapsedMs) {
-      drawFill(ctx, elapsedMs);
-      drawAsciiTransitionGraph(
-        ctx,
-        field,
-        getClearWave(progress),
-        elapsedMs,
-        true,
-        tuning.settledGraphStrength,
-      );
-
-      /* The graph's rails and glyphs leave with their shard: whatever was
-         just drawn over a broken triangle is cut away, so nothing is left
-         lying on the uncovered scene. */
-      ctx.save();
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.fillStyle = "#000000";
-      ctx.beginPath();
-      field.faces.forEach((face, index) => {
-        if (isBreaking[index]) {
-          traceBroken(ctx, face, getBreakPop(face, progress));
-        }
-      });
-      ctx.fill();
-      ctx.restore();
-
-      /* What is left of each breaking shard sinks toward the colour of the
-         sky behind it, so shard and crack meet in tone as the shard goes. */
-      ctx.fillStyle = tuning.shardFadeColor;
-      field.faces.forEach((face, index) => {
-        if (!isBreaking[index] || isBroken[index]) {
-          return;
-        }
-
-        const pop = getBreakPop(face, progress);
-        const shardScale = getShardScale(pop);
-
-        if (shardScale <= 0) {
-          return;
-        }
-
-        ctx.globalAlpha = tuning.shardFadeAlpha * easeInQuad(pop);
-        ctx.beginPath();
-        traceFace(ctx, field, face, shardScale);
-        ctx.fill();
-      });
-      ctx.globalAlpha = 1;
+      layer.paint(ctx, elapsedMs, progress);
     },
   };
 }
@@ -836,6 +470,7 @@ function createDiamondFront(
   width: number,
   height: number,
   seed: SeedPoint,
+  grid?: AsciiGrid,
 ): TransitionFront {
   const tuning = DIAMOND_TRANSITION;
   const tiles = buildDiamondField(width, height, seed.x, seed.y);
@@ -845,6 +480,14 @@ function createDiamondFront(
   const coverDurationMs = tuning.growMs * tuning.coverGrowScale + tuning.popMs;
   const clearDurationMs = tuning.growMs + tuning.popMs;
   const isErased = new Uint8Array(tiles.length);
+
+  // The tint and veil use the same mask. Merge the stepped silhouettes
+  // into runs before either fill to avoid tessellating overlapping paths.
+  const columns = Math.ceil(width / tuning.stepPx);
+  const rows = Math.ceil(height / tuning.stepPx);
+  const covered = new Uint8Array(columns * rows);
+  let coverPath = new Path2D();
+  let lastProgress = -1;
 
   /* How far a diamond is through its pop (0 to 1) during each beat. At a
      progress of 1 every diamond has finished, whatever the rounding. */
@@ -861,14 +504,64 @@ function createDiamondFront(
       : clamp01((progress * clearDurationMs - tile.startMs) / tuning.popMs);
   // Size, in stairs, of a diamond growing in or of the picture shrinking out.
   const getCoverSteps = (pop: number) =>
-    Math.round(fullSteps * easeOutCubic(pop));
+    Math.round(fullSteps * (1 - (1 - pop) ** 2));
   /* A remnant of the old picture is dropped once it would be a single
      stair: a speck that small reads as a dead pixel, not as a tile. */
   const getClearSteps = (pop: number) => {
-    const steps = Math.round(fullSteps * (1 - easeInCubic(pop)));
+    const steps = Math.round(fullSteps * (1 - smoothstep(pop)));
 
     return steps > 1 ? steps : 0;
   };
+
+  // When departing CHAR, assign each cell to the diamond containing
+  // its center. Find once when each stair of the outline disappears.
+  function diamondEraser(grid: AsciiGrid) {
+    const { w, h, columns, rows, top, pixelRatio } = grid;
+    const release = new Float32Array(columns * rows);
+    const exits = Array.from({ length: fullSteps }, (_, stair) => {
+      let lo = 0,
+        hi = 1;
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        if (getClearSteps(mid) > stair) lo = mid;
+        else hi = mid;
+      }
+      return hi * tuning.popMs;
+    });
+    for (const tile of tiles) {
+      const left = Math.max(
+        0,
+        Math.floor(((tile.cx - halfDiagonal) * pixelRatio) / w),
+      );
+      const right = Math.min(
+        columns,
+        Math.ceil(((tile.cx + halfDiagonal) * pixelRatio) / w),
+      );
+      const first = Math.max(
+        0,
+        Math.floor(((tile.cy - halfDiagonal) * pixelRatio - top) / h),
+      );
+      const end = Math.min(
+        rows,
+        Math.ceil(((tile.cy + halfDiagonal) * pixelRatio - top) / h),
+      );
+      for (let y = first; y < end; y++) {
+        const dy = Math.abs(((y + 0.5) * h + top) / pixelRatio - tile.cy);
+        for (let x = left; x < right; x++) {
+          const dx = Math.abs(((x + 0.5) * w) / pixelRatio - tile.cx);
+          if (dx + dy > halfDiagonal) continue;
+          const stair = Math.min(
+            fullSteps - 1,
+            Math.floor(dx / tuning.stepPx) + Math.floor(dy / tuning.stepPx),
+          );
+          release[y * columns + x] =
+            (tile.startMs + exits[stair]) / clearDurationMs;
+        }
+      }
+    }
+    return createCellEraser(grid, release);
+  }
+  const eraseGlyphs = grid && diamondEraser(grid);
 
   /* Draws what marks a diamond in motion: its stair-stepped outline, and a
      square dot on each corner of its lattice cell. Both fade as it lands. */
@@ -876,12 +569,10 @@ function createDiamondFront(
     ctx: CanvasRenderingContext2D,
     getPop: (tile: DiamondTile) => number,
     getSteps: (pop: number) => number,
-    // True keeps the outline at full strength for as long as it is drawn.
-    holdOutline: boolean,
+    clearing: boolean,
   ) => {
     const dot = tuning.stepPx;
 
-    ctx.strokeStyle = DIAMOND_EDGE.color;
     ctx.fillStyle = DIAMOND_EDGE.dotColor;
     ctx.lineWidth = DIAMOND_EDGE.lineWidthPx;
     ctx.lineJoin = "miter";
@@ -893,17 +584,26 @@ function createDiamondFront(
         continue;
       }
 
-      ctx.globalAlpha = DIAMOND_EDGE.alpha * (holdOutline ? 1 : 1 - pop);
+      const steps = getSteps(pop);
+      if (!steps) continue;
+      // A single warm crest runs across the lattice. As the diamonds
+      // collapse, their four highlights follow the stepped tips inward.
+      const crest =
+        smoothstep(pop / 0.24) * (1 - smoothstep((pop - 0.58) / 0.42));
+      ctx.globalAlpha =
+        DIAMOND_EDGE.alpha *
+        (clearing ? 0.34 + crest * 0.66 : (1 - pop) * 0.8 + crest * 0.25);
+      ctx.strokeStyle = clearing ? IRIS_COLORS.campfire : DIAMOND_EDGE.color;
       ctx.beginPath();
-      traceSteppedDiamond(ctx, tile, getSteps(pop), tuning.stepPx);
+      traceSteppedDiamond(ctx, tile, steps, tuning.stepPx);
       ctx.stroke();
-
-      ctx.globalAlpha = DIAMOND_EDGE.dotAlpha * (1 - pop);
+      const tip = steps * tuning.stepPx;
+      ctx.globalAlpha = DIAMOND_EDGE.dotAlpha * crest;
       for (const [cornerX, cornerY] of [
-        [0, -halfDiagonal],
-        [halfDiagonal, 0],
-        [0, halfDiagonal],
-        [-halfDiagonal, 0],
+        [0, -tip],
+        [tip, 0],
+        [0, tip],
+        [-tip, 0],
       ]) {
         ctx.fillRect(
           tile.cx + cornerX - dot * 0.5,
@@ -923,19 +623,40 @@ function createDiamondFront(
     coverDurationMs,
     clearDurationMs,
     fillCovered(ctx, progress) {
-      ctx.beginPath();
-      for (const tile of tiles) {
-        const pop = getCoverPop(tile, progress);
-
-        if (pop >= 1) {
-          /* A landed diamond is drawn straight-edged and slightly oversized
-             so neighbours join without a seam. */
-          traceDiamond(ctx, tile, fullHalfDiagonal);
-        } else if (pop > 0) {
-          traceSteppedDiamond(ctx, tile, getCoverSteps(pop), tuning.stepPx);
+      if (progress !== lastProgress) {
+        lastProgress = progress;
+        const step = tuning.stepPx;
+        coverPath = new Path2D();
+        covered.fill(0);
+        for (const tile of tiles) {
+          const steps = getCoverSteps(getCoverPop(tile, progress));
+          const cx = tile.cx / step,
+            cy = tile.cy / step;
+          for (let i = 0; i < steps; i++) {
+            const left = Math.max(0, cx - steps + i);
+            const right = Math.min(columns, cx + steps - i);
+            if (right <= left) continue;
+            const above = (cy - i - 1) * columns,
+              below = (cy + i) * columns;
+            if (above >= 0 && above < covered.length)
+              covered.fill(1, above + left, above + right);
+            if (below >= 0 && below < covered.length)
+              covered.fill(1, below + left, below + right);
+          }
+        }
+        for (let y = 0; y < rows; y++) {
+          let start = -1;
+          for (let x = 0; x <= columns; x++) {
+            if (x < columns && covered[y * columns + x]) {
+              if (start < 0) start = x;
+            } else if (start >= 0) {
+              coverPath.rect(start * step, y * step, (x - start) * step, step);
+              start = -1;
+            }
+          }
         }
       }
-      ctx.fill();
+      ctx.fill(coverPath);
     },
     renderCoverDetail(ctx, progress) {
       drawPoppingMarks(
@@ -948,6 +669,7 @@ function createDiamondFront(
     animatesHold: false,
     renderHold() {},
     erase(still, progress) {
+      if (eraseGlyphs) return eraseGlyphs(still, progress);
       still.save();
       still.globalCompositeOperation = "destination-out";
       still.fillStyle = "#000000";
@@ -986,9 +708,7 @@ function createDiamondFront(
       still.restore();
     },
     renderClear(ctx, progress) {
-      /* A shrinking remnant is dark, so over a bright new planet it would
-         read as a hole. Its outline stays at full strength to the end, which
-         keeps every remnant a deliberate outlined tile. */
+      // Keep an outline around the smallest remnants over bright planets.
       drawPoppingMarks(
         ctx,
         (tile) => getClearPop(tile, progress),
@@ -1039,6 +759,7 @@ function createIrisFront(
   width: number,
   height: number,
   seed: SeedPoint,
+  grid?: AsciiGrid,
 ): TransitionFront {
   const tuning = IRIS_TRANSITION;
   const step = tuning.stepPx;
@@ -1066,6 +787,18 @@ function createIrisFront(
   const getRadius = (progress: number) =>
     (maxRadius * easeStandard(clamp01(progress) * tuning.exitEaseShare)) /
     easedExit;
+  const eraseGlyphs =
+    grid &&
+    createCellEraser(
+      grid,
+      Float32Array.from({ length: grid.columns * grid.rows }, (_, i) => {
+        const x = (((i % grid.columns) + 0.5) * grid.w) / grid.pixelRatio;
+        const y =
+          (grid.top + (Math.floor(i / grid.columns) + 0.5) * grid.h) /
+          grid.pixelRatio;
+        return Math.hypot(x - seed.x, y - seed.y);
+      }),
+    );
   // Each layer's planets start from their own random angle.
   const layers = tuning.planetLayers.map((layer) => ({
     ...layer,
@@ -1173,7 +906,6 @@ function createIrisFront(
        as an orbit grows, the gaps between its dots widen until a new dot
        fits halfway between each pair, so dots only ever fly straight
        outward or appear; none slides along. */
-    const finestAngle = tuning.dotSpacingPx / maxRadius;
     const seconds = elapsedMs / 1000;
 
     layers.forEach((layer, layerIndex) => {
@@ -1195,20 +927,20 @@ function createIrisFront(
         return;
       }
 
-      const stride =
-        2 **
-        Math.max(
-          0,
-          Math.ceil(
-            Math.log2(tuning.dotSpacingPx / (orbitRadius * finestAngle)),
-          ),
-        );
-      const angleStep = finestAngle * stride;
-
-      ctx.globalAlpha = layer.orbitAlpha * layerPresence;
+      // Use an exact number of evenly spaced spokes. Fade in only the
+      // odd spokes as spacing doubles, keeping existing dots on course.
+      const divisions = Math.max(
+        1,
+        (2 * Math.PI * orbitRadius) / tuning.dotSpacingPx,
+      );
+      const count = 2 ** Math.floor(Math.log2(divisions));
+      const subdots = smoothstep(divisions / count - 1);
       ctx.fillStyle = layer.orbitColor;
 
-      for (let angle = 0; angle < Math.PI * 2; angle += angleStep) {
+      for (let i = 0; i < count * 2; i++) {
+        const angle = (Math.PI * i) / count;
+        ctx.globalAlpha =
+          layer.orbitAlpha * layerPresence * (i % 2 === 0 ? 1 : subdots);
         const x = seed.x + Math.cos(angle) * orbitRadius;
         const y = seed.y + Math.sin(angle) * orbitRadius;
 
@@ -1222,8 +954,7 @@ function createIrisFront(
         }
       }
 
-      /* The planets are solid, like the scene's sprites, and lit from the
-         upper left like them. */
+      /* The planets are solid, like the scene's sprites, and turn with the ring. */
       ctx.globalAlpha = layerPresence;
 
       for (let planet = 0; planet < layer.count; planet += 1) {
@@ -1243,15 +974,20 @@ function createIrisFront(
           tuning.planetColors[
             (layerIndex * 3 + planet) % tuning.planetColors.length
           ];
-        const highlightOffset = -Math.ceil(layer.radiusSteps / 2);
+        // The moving rim lights the side of each satellite facing it.
+        const direction = layer.leadPx > 0 ? -1 : 1;
+        const lightX = direction * Math.cos(angle),
+          lightY = direction * Math.sin(angle);
+        const highlightX = Math.round(lightX * layer.radiusSteps * 0.64);
+        const highlightY = Math.round(lightY * layer.radiusSteps * 0.64);
 
         for (const [offsetX, offsetY] of layer.cells) {
           ctx.fillStyle =
             layer.radiusSteps > 1 &&
-            offsetX === highlightOffset &&
-            offsetY === highlightOffset
+            offsetX === highlightX &&
+            offsetY === highlightY
               ? tuning.planetHighlightColor
-              : offsetX + offsetY <= 0
+              : offsetX * lightX + offsetY * lightY >= -0.22 * layer.radiusSteps
                 ? litColor
                 : shadowColor;
           ctx.fillRect(
@@ -1303,6 +1039,7 @@ function createIrisFront(
     animatesHold: false,
     renderHold() {},
     erase(still, progress) {
+      if (eraseGlyphs) return eraseGlyphs(still, getRadius(progress));
       still.save();
       still.globalCompositeOperation = "destination-out";
       still.fillStyle = "#000000";
@@ -1357,14 +1094,14 @@ export function createTransitionFront(
   width: number,
   height: number,
   seed: SeedPoint,
+  pixelRatio: number,
+  outgoingGrid?: AsciiGrid,
 ): TransitionFront {
   if (targetMode === "ascii") {
-    return createAsciiFront(width, height, seed);
+    return createAsciiFront(width, height, seed, pixelRatio);
   }
 
-  if (targetMode === "3d") {
-    return createIrisFront(width, height, seed);
-  }
-
-  return createDiamondFront(width, height, seed);
+  return targetMode === "3d"
+    ? createIrisFront(width, height, seed, outgoingGrid)
+    : createDiamondFront(width, height, seed, outgoingGrid);
 }

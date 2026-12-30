@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { CHAR_DPR, getAsciiGrid } from "../utility/ascii-grid";
 import { COLOR_PALETTE_STR } from "../theme/colors";
 import { useBackgroundMode } from "./background-mode-core";
 import {
@@ -22,27 +23,29 @@ interface CanvasFit {
   width: number;
 }
 
-/* Sizes the overlay's bitmap. It uses the scene canvas's own pixel ratio, so
-   a still of the scene is drawn pixel for pixel and does not shift or soften
-   when it replaces the live scene. The ratio is chosen once per overlay and
-   kept on the element: changing it would clear the bitmap mid-transition. */
+/* Sizes the overlay's bitmap. Use CHAR's resolution in either direction so the
+   overlay and its destination agree. Keep the ratio across phase changes
+   so switching renderers does not clear the bitmap. */
 function fitCanvas(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
+  matchChar = false,
 ): CanvasFit {
   let pixelRatio = Number(canvas.dataset.pixelRatio);
 
   if (!(pixelRatio > 0)) {
-    pixelRatio =
-      getSceneCanvasPlacement()?.pixelRatio ??
-      Math.min(window.devicePixelRatio || 1, 2);
+    pixelRatio = matchChar
+      ? Math.max(CHAR_DPR[0], Math.min(window.devicePixelRatio, CHAR_DPR[1]))
+      : (getSceneCanvasPlacement()?.pixelRatio ??
+        Math.min(window.devicePixelRatio || 1, 2));
     canvas.dataset.pixelRatio = String(pixelRatio);
   }
 
   const width = window.innerWidth;
   const height = window.innerHeight;
-  const pixelWidth = Math.max(1, Math.round(width * pixelRatio));
-  const pixelHeight = Math.max(1, Math.round(height * pixelRatio));
+  const round = matchChar ? Math.floor : Math.round;
+  const pixelWidth = Math.max(1, round(width * pixelRatio));
+  const pixelHeight = Math.max(1, round(height * pixelRatio));
 
   /* Assigning either canvas dimension clears its bitmap, even when the value
      is unchanged. Preserve the drawn frame across React phase handoffs. */
@@ -117,6 +120,7 @@ function createStill(
 interface TransitionRuntime {
   front: TransitionFront | null;
   frontMode: BackgroundMode | "startup" | null;
+  leavingChar: boolean;
   startedAt: number | null;
   still: CanvasRenderingContext2D | null;
 }
@@ -131,6 +135,7 @@ export default function DiamondTransitionOverlay() {
     phase,
     seedPoint,
     targetMode,
+    visualMode,
   } = useBackgroundMode();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tintCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -138,6 +143,7 @@ export default function DiamondTransitionOverlay() {
     front: null,
     frontMode: null,
     startedAt: null,
+    leavingChar: false,
     still: null,
   });
 
@@ -187,7 +193,12 @@ export default function DiamondTransitionOverlay() {
       return;
     }
 
-    let fit = fitCanvas(canvas, ctx);
+    // Keep CHAR's pixel rounding through the swap. A one-pixel resize
+    // on a fractional-DPR display would clear the captured frame.
+    const starting = phase === "covering" || runtime.startedAt === null;
+    if (starting) runtime.leavingChar = visualMode === "ascii";
+    const matchChar = targetMode === "ascii" || runtime.leavingChar;
+    let fit = fitCanvas(canvas, ctx, matchChar);
     /* The tint layer sits under this canvas and blends with the live scene.
        It is only painted during the cover beat; the still carries the same
        grade baked in, so the layer is emptied for the hold and the clear. */
@@ -208,12 +219,9 @@ export default function DiamondTransitionOverlay() {
     fitTint();
     let animationFrame: number | null = null;
     let cancelCapture: (() => void) | null = null;
-    let done = false;
     const phaseStart = performance.now();
 
-    if (phase === "covering" || runtime.startedAt === null) {
-      runtime.startedAt = phaseStart;
-    }
+    if (starting) runtime.startedAt = phaseStart;
 
     /* Milliseconds since the transition began; keeps slow glyph pulses
        continuous across the three phases. */
@@ -240,7 +248,16 @@ export default function DiamondTransitionOverlay() {
       const front =
         frontMode === "startup"
           ? createStartupFront(fit.width, fit.height, seed)
-          : createTransitionFront(frontMode, fit.width, fit.height, seed);
+          : createTransitionFront(
+              frontMode,
+              fit.width,
+              fit.height,
+              seed,
+              fit.pixelRatio,
+              runtime.leavingChar
+                ? getAsciiGrid(canvas.width, canvas.height, fit.pixelRatio)
+                : undefined,
+            );
 
       runtime.front = front;
       runtime.frontMode = frontMode;
@@ -294,7 +311,7 @@ export default function DiamondTransitionOverlay() {
     }
 
     const handleResize = () => {
-      fit = fitCanvas(canvas, ctx);
+      fit = fitCanvas(canvas, ctx, matchChar);
       fitTint();
       /* A resize invalidates both the front's geometry and the still. The
          rest of the transition runs over the plain background colour. */
@@ -353,11 +370,11 @@ export default function DiamondTransitionOverlay() {
         ctx.globalAlpha = 1;
         front.renderCoverDetail(ctx, progress, getElapsed(now));
 
-        if (progress >= 1 && !done) {
-          done = true;
+        if (progress >= 1) {
           /* The scene is at rest and fully dimmed. Copy it, show the copy,
-             and only then let the scenes be swapped underneath. The loop
-             keeps drawing the finished cover until the copy arrives. */
+             and only then let the scenes be swapped underneath. Stop here:
+             a queued cover frame could overwrite the opaque still with a
+             translucent veil while the renderer changes resolution. */
           cancelCapture = captureSceneStill((capture) => {
             cancelCapture = null;
             runtime.still = createStill(canvas, fit.pixelRatio, capture);
@@ -365,6 +382,7 @@ export default function DiamondTransitionOverlay() {
             tint?.clearRect(0, 0, fit.width, fit.height);
             notifyCovered();
           });
+          return;
         }
 
         animationFrame = requestAnimationFrame(renderCovering);
@@ -390,7 +408,6 @@ export default function DiamondTransitionOverlay() {
       front.renderClear(ctx, progress, getElapsed(now));
 
       if (progress >= 1 || !still) {
-        done = true;
         clearCanvas();
         notifyCleared();
         return;
@@ -408,6 +425,7 @@ export default function DiamondTransitionOverlay() {
     phase,
     seedPoint,
     targetMode,
+    visualMode,
   ]);
 
   if (phase === "idle") {

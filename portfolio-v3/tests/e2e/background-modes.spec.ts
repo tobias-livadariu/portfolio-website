@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   ASCII_GRAPH_TRANSITION,
   buildAsciiTransitionField,
-  getAsciiTransitionGlyphPlacements,
 } from "../../src/background/ascii-graph-transition";
+import { buildTransitionCells } from "../../src/background/ascii-transition-cells";
+import { getAsciiGrid } from "../../src/utility/ascii-grid";
 import { BACKGROUND_TRANSITION } from "../../src/background/background-mode-core";
 import {
   getTwoDimensionalVisibleHeight,
@@ -707,17 +708,10 @@ test("ASCII transition graph propagates from the renderer to complete faces", ()
     ASCII_GRAPH_TRANSITION.goalFoundProgress,
     10,
   );
-  expect(ASCII_GRAPH_TRANSITION.glyphScalePulseHz).toBeLessThan(3);
 
   for (const node of field.nodes) {
     expect(node.startProgress).toBeGreaterThanOrEqual(0);
     expect(node.startProgress).toBeLessThanOrEqual(1);
-    expect(node.initialGlyphIndex).toBeGreaterThanOrEqual(
-      ASCII_GRAPH_TRANSITION.nodeMinimumGlyphIndex,
-    );
-    expect(node.targetGlyphIndex).toBeGreaterThanOrEqual(
-      ASCII_GRAPH_TRANSITION.nodeMinimumGlyphIndex,
-    );
   }
 
   for (const face of field.faces) {
@@ -731,61 +725,123 @@ test("ASCII transition graph propagates from the renderer to complete faces", ()
   }
 });
 
-test("ASCII transition assigns at most one glyph to each visual cell", () => {
-  const field = buildAsciiTransitionField(
-    1_440,
-    900,
-    1_400,
-    860,
-    createSeededRandom(42),
-  );
-  const minimumSpacing =
-    ASCII_GRAPH_TRANSITION.glyphMinimumSpacingPx * field.responsiveScale;
-
-  for (const [progress, clearing] of [
-    [0.35, false],
-    [0.7, false],
-    [1, false],
-    [0.4, true],
-  ] as const) {
-    const placements = getAsciiTransitionGlyphPlacements(
-      field,
-      progress,
-      640,
-      clearing,
+test("ASCII transition assigns one timed slot per live glyph, including partial rows", () => {
+  for (const [width, height, ratio] of [
+    [1440, 900, 1],
+    [1281, 799, 1.5],
+    [1678, 948, 2],
+    [390, 844, 2],
+  ]) {
+    const random = createSeededRandom(42);
+    const field = buildAsciiTransitionField(
+      width,
+      height,
+      width - 32,
+      height - 32,
+      random,
     );
+    const grid = getAsciiGrid(
+      Math.floor(width * ratio),
+      Math.floor(height * ratio),
+      ratio,
+    );
+    const { release, arrival, strength } = buildTransitionCells(
+      field,
+      grid,
+      ratio,
+      random,
+    );
+    expect(grid.top + grid.rows * grid.h).toBe(Math.floor(height * ratio));
+    expect(grid.top).toBeLessThanOrEqual(0);
+    expect(grid.top).toBeGreaterThan(-grid.h);
+    expect(release.length).toBe(grid.rows * grid.columns);
+    expect(release.every((p) => p >= 0 && p <= 1)).toBe(true);
+    expect(release.filter((p) => p === 0).length).toBeLessThan(
+      grid.columns + grid.rows,
+    );
+    expect(
+      arrival.every(
+        (t) =>
+          t >= 0 &&
+          t <
+            ASCII_GRAPH_TRANSITION.coverDurationMs +
+              BACKGROUND_TRANSITION.minCoveredHoldMs,
+      ),
+    ).toBe(true);
+    expect(strength.filter((s) => s === 1).length).toBe(field.nodes.length);
+    expect(strength.some((s) => s > 0.4 && s < 1)).toBe(true);
+  }
+});
 
-    expect(placements.length).toBeGreaterThan(20);
-    let closestPairDistance = Number.POSITIVE_INFINITY;
-
-    for (let left = 0; left < placements.length; left += 1) {
-      for (let right = left + 1; right < placements.length; right += 1) {
-        closestPairDistance = Math.min(
-          closestPairDistance,
-          Math.hypot(
-            placements[left].x - placements[right].x,
-            placements[left].y - placements[right].y,
-          ),
-        );
+test("ASCII transition masks cover the screen and release whole cells in either direction", async ({
+  page,
+}) => {
+  // Use the real Canvas2D compositor on a deliberately uneven grid.
+  await page.goto("./");
+  const failures = await page.evaluate(async () => {
+    const loadModule = (name: string) =>
+      import(new URL("src/" + name + ".ts", document.baseURI).href);
+    const { createTransitionFront } = await loadModule(
+      "background/transition-fronts",
+    );
+    const { getAsciiGrid } = await loadModule("utility/ascii-grid");
+    const problems: string[] = [];
+    const width = 389,
+      height = 257,
+      ratio = 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    ctx.scale(ratio, ratio);
+    const { w, h, top } = getAsciiGrid(canvas.width, canvas.height, ratio);
+    for (const mode of ["ascii", "2d", "3d"]) {
+      const front = createTransitionFront(
+        mode,
+        width,
+        height,
+        { x: 340, y: 214 },
+        ratio,
+        mode === "ascii"
+          ? undefined
+          : getAsciiGrid(canvas.width, canvas.height, ratio),
+      );
+      ctx.clearRect(0, 0, width, height);
+      front.fillCovered(ctx, 1);
+      const alpha = () =>
+        ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let previous = alpha();
+      if (previous.some((v, i) => i % 4 === 3 && v !== 255))
+        problems.push(mode + " incomplete cover");
+      for (const progress of [0.15, 0.44, 0.76, 1]) {
+        front.erase(ctx, progress);
+        const pixels = alpha();
+        let cleared = 0;
+        for (let y = 0; y < canvas.height; y++) {
+          const row = Math.max(0, top + Math.floor((y - top) / h) * h);
+          for (let x = 0; x < canvas.width; x++) {
+            const offset = 4 * (y * canvas.width + x) + 3;
+            const a = pixels[offset];
+            if (a === 0) cleared++;
+            else if (a !== 255) return [mode + " partially erased a glyph"];
+            if (a > previous[offset]) return [mode + " reappeared"];
+            if (a !== pixels[4 * (row * canvas.width + x - (x % w)) + 3])
+              return [mode + " clipped a glyph"];
+          }
+        }
+        if (progress === 1 && cleared !== canvas.width * canvas.height)
+          problems.push(mode + " incomplete clear");
+        if (
+          progress === 0.44 &&
+          (!cleared || cleared === canvas.width * canvas.height)
+        )
+          problems.push(mode + " skipped reveal");
+        previous = pixels;
       }
     }
-
-    expect(closestPairDistance).toBeGreaterThanOrEqual(minimumSpacing - 1e-6);
-  }
-
-  const settledPlacements = getAsciiTransitionGlyphPlacements(
-    field,
-    1,
-    1_180,
-    false,
-  );
-
-  expect(
-    settledPlacements.filter(({ source }) => source === "node"),
-  ).toHaveLength(field.nodes.length);
-  expect(
-    settledPlacements.filter(({ source }) => source === "edge").length,
-  ).toBeGreaterThan(0);
+    return problems;
+  });
+  expect(failures).toEqual([]);
 });
 
 test("ASCII is DEEP re-framed: independent objects that differ only by the re-framing list", () => {
@@ -1176,6 +1232,50 @@ test("render menu selects every mode and refresh resets to 3D", async ({
   await page.reload();
   await waitForStartupReveal(page);
   await expect(modeLabel).toContainText("[3D]");
+});
+
+test.describe("CHAR exits on a high-density display", () => {
+  test.use({ deviceScaleFactor: 2, viewport: { width: 920, height: 620 } });
+
+  for (const mode of ["2d", "3d"] as const) {
+    test(`ASCII transition keeps the still opaque while switching to ${mode}`, async ({
+      page,
+    }) => {
+      await page.goto("/");
+      await waitForStartupReveal(page);
+      const overlay = page.locator(".bg-transition-overlay");
+      await chooseMode(page, "ascii");
+      await expect(overlay).toHaveCount(0, { timeout: 15000 });
+      await expect(currentModeLabel(page)).toContainText("[ASCII]");
+      await chooseMode(page, mode);
+
+      // Playwright polling can miss a single frame. Sample from the instant
+      // the renderer swaps, before the first scheduled hold repaint.
+      const opacity = await overlay.evaluate(
+        async (canvas: HTMLCanvasElement) => {
+          const context = canvas.getContext("2d")!;
+          const samples: number[] = [];
+          const sample = () => {
+            if (canvas.dataset.phase === "covered")
+              samples.push(context.getImageData(0, 0, 1, 1).data[3]);
+          };
+          const observer = new MutationObserver(sample);
+          observer.observe(canvas, {
+            attributes: true,
+            attributeFilter: ["data-phase"],
+          });
+          while (canvas.isConnected && canvas.dataset.phase !== "clearing") {
+            sample();
+            await new Promise(requestAnimationFrame);
+          }
+          observer.disconnect();
+          return samples;
+        },
+      );
+      expect(opacity.length).toBeGreaterThan(0);
+      expect(new Set(opacity)).toEqual(new Set([255]));
+    });
+  }
 });
 
 test("OS reduced-motion preference does not replace the ASCII transition", async ({

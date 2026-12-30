@@ -12,44 +12,16 @@ import {
 } from "three";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { ASCII_DENSITY_RAMP } from "../../utility/ascii-density-ramp";
-
-// CHAR glyph size in percent. 100 keeps the original responsive sizes.
-// Try 90 for smaller characters or 110 for larger ones.
-const GLYPH_SCALE_PERCENT = 85;
-
-const GLYPHS = ASCII_DENSITY_RAMP + "+*";
-const FONT = '700 16px "Iosevka Term Web"';
+import {
+  drawGlyphs,
+  getAsciiGrid,
+  GLYPHS,
+  GLYPH_FONT,
+} from "../../utility/ascii-grid";
 
 // Inline the atlas indices as GLSL floats when the shader is built.
 function glyph(character: string) {
   return GLYPHS.indexOf(character).toFixed(1);
-}
-
-// Render at four times the target size, then average the strokes into
-// whole device pixels once. The shader samples these exact cells at 1:1.
-function drawGlyphs(canvas: HTMLCanvasElement, w: number, h: number) {
-  canvas.width = w * GLYPHS.length;
-  canvas.height = h;
-  const source = document.createElement("canvas");
-  const scale = 4;
-  source.width = canvas.width * scale;
-  source.height = h * scale;
-  const ctx = source.getContext("2d");
-  const target = canvas.getContext("2d");
-  if (!ctx || !target) return;
-  ctx.font = `700 ${2 * w * scale}px "Iosevka Term Web", monospace`;
-  ctx.textAlign = "center";
-  const metrics = ctx.measureText("H");
-  const sy = Math.min(1, h / (w * 1.72));
-  ctx.scale(1, sy);
-  const y = Math.round(
-    (source.height / sy + metrics.actualBoundingBoxAscent) / 2,
-  );
-  for (let i = 0; i < GLYPHS.length; i++) {
-    ctx.fillText(GLYPHS[i], (i + 0.5) * w * scale, y, w * scale);
-  }
-  target.imageSmoothingQuality = "high";
-  target.drawImage(source, 0, 0, canvas.width, h);
 }
 
 const vertexShader = /* glsl */ `
@@ -263,22 +235,9 @@ export default class AsciiPass extends ShaderPass {
       return;
     this.pixelRatio = pixelRatio;
     this.display.set(width, height);
-    // Keep punctuation legible on high-density phones.
-    const minWidth = pixelRatio >= 2 ? 5 : 4;
-    const baseWidth = Math.max(
-      minWidth,
-      Math.min(12, Math.round(Math.min(width / 230, height / 145))),
-    );
-    const baseHeight =
-      Math.min(width, height) < 530 ? 5 : Math.round(baseWidth * 1.45);
-
-    // Scale both axes together, keeping the minimum on phones.
-    // Round only at the end so a width step doesn't also dictate the height.
-    const scale = Math.max(minWidth / baseWidth, GLYPH_SCALE_PERCENT / 100);
-    const w = Math.round(baseWidth * scale);
-    const h = Math.round(baseHeight * scale);
+    const { w, h, columns, rows } = getAsciiGrid(width, height, pixelRatio);
     this.span.set(w / width, h / height);
-    this.cells.setSize(Math.ceil(width / w), Math.ceil(height / h));
+    this.cells.setSize(columns, rows);
     this.uniforms.grid.value.set(this.cells.width, this.cells.height);
     const size = this.uniforms.cellSize.value;
     if (size.x === w && size.y === h) return;
@@ -293,9 +252,9 @@ export default class AsciiPass extends ShaderPass {
     drawGlyphs(texture.image, w, h);
 
     // The fallback is usable immediately, including when the font fails.
-    if (!document.fonts.check(FONT, GLYPHS)) {
+    if (!document.fonts.check(GLYPH_FONT, GLYPHS)) {
       void document.fonts
-        .load(FONT, GLYPHS)
+        .load(GLYPH_FONT, GLYPHS)
         .then(() => {
           if (this.glyphTexture !== texture) return;
           drawGlyphs(texture.image, w, h);

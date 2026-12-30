@@ -1,3 +1,4 @@
+import { CHAR_DPR } from "../utility/ascii-grid";
 import { Suspense, lazy } from "react";
 import type { ReactNode } from "react";
 import { Canvas } from "@react-three/fiber";
@@ -68,8 +69,6 @@ function BackgroundScene() {
 
 // CHAR's final glyph atlas is pixel-aligned. Avoid upscaling its strokes
 // from 1.5x on Retina displays. The 3D inputs still render at CSS size.
-const CHAR_DPR: [number, number] = [1, 2];
-
 export default function PortfolioCanvas() {
   const { visualMode } = useBackgroundMode();
   return (
