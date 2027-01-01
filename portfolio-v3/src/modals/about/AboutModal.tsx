@@ -11,12 +11,7 @@ import { STATIC_ASCII_PROFILES } from "../components/ascii-image-profiles";
 import ModalHeader from "../components/ModalHeader";
 import Terminal, { TerminalTranscriptLine } from "../components/Terminal";
 import { useTerminalContentColumns } from "../components/terminal-outputs";
-import {
-  ABOUT_ASCII_TITLE_PIECES,
-  ABOUT_DIVIDER,
-  ABOUT_SPRITE,
-  ABOUT_TERMINAL_CONTEXT,
-} from "./about.constants";
+import { ABOUT_SPRITE, ABOUT_TERMINAL_CONTEXT } from "./about.constants";
 
 const ABOUT_LEFT_SPRITE = {
   ...ABOUT_SPRITE,
@@ -89,19 +84,7 @@ const TOBIFETCH_LINES: readonly TobifetchLine[] = [
   { kind: "spacer" },
   {
     kind: "message",
-    parts: ["I've included \\n"],
-  },
-  {
-    kind: "message",
-    parts: [{ textPurple: "a brief summary \\n" }],
-  },
-  {
-    kind: "message",
-    parts: ["of my technical skills \\n"],
-  },
-  {
-    kind: "message",
-    parts: [{ textPurple: "below: \\n\\n" }],
+    parts: ["Here's what I work with: \\n\\n"],
   },
   { kind: "spacer" },
   {
@@ -138,23 +121,11 @@ const TOBIFETCH_LINES: readonly TobifetchLine[] = [
   { kind: "spacer" },
   {
     kind: "message",
-    parts: ["Further down, \\n"],
+    parts: ["You can read more in \\n"],
   },
   {
     kind: "message",
-    parts: [{ textPurple: "you can find information \\n" }],
-  },
-  {
-    kind: "message",
-    parts: [{ textRed: "about my past experience, \\n" }],
-  },
-  {
-    kind: "message",
-    parts: [{ textPurple: "future goals, \\n" }],
-  },
-  {
-    kind: "message",
-    parts: ["and current resume. \\n\\n"],
+    parts: [{ textPurple: "my resume and portfolio. \\n\\n" }],
   },
   { kind: "spacer" },
   {
@@ -379,10 +350,9 @@ function AboutModal() {
   return (
     <article className="modal-section-content">
       <ModalHeader
-        dividerBlock={ABOUT_DIVIDER}
+        title="about"
         leftSprite={ABOUT_LEFT_SPRITE}
         rightSprite={ABOUT_RIGHT_SPRITE}
-        titlePieces={ABOUT_ASCII_TITLE_PIECES}
       />
 
       <Terminal

@@ -3,53 +3,21 @@ import { observeWithRaf } from "./observeWithRaf";
 
 interface Props {
   block: readonly string[];
-  minGapCh?: number;
-  minSideMarginCh?: number;
 }
 
-function AsciiDivider({ block, minGapCh = 2, minSideMarginCh = 1 }: Props) {
+function AsciiDivider({ block }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLPreElement>(null);
-  const chMeasureRef = useRef<HTMLSpanElement>(null);
-  const [layout, setLayout] = useState({
-    gapPx: 0,
-    repeats: 1,
-    sideMarginPx: 0,
-  });
+  const [repeats, setRepeats] = useState(1);
   const updateLayout = useCallback(() => {
-    const container = containerRef.current;
-    const measure = measureRef.current;
-    const chMeasure = chMeasureRef.current;
+    const width = containerRef.current?.getBoundingClientRect().width;
+    const pitch = measureRef.current?.getBoundingClientRect().width;
+    if (!width || !pitch) return;
 
-    if (!container || !measure || !chMeasure) {
-      return;
-    }
-
-    const containerWidth = container.clientWidth;
-    const unitWidth = measure.getBoundingClientRect().width;
-    const chWidth = chMeasure.getBoundingClientRect().width / 10;
-    const gapPx = chWidth * minGapCh;
-    const sideMarginPx = chWidth * minSideMarginCh;
-
-    if (containerWidth <= 0 || unitWidth <= 0) {
-      return;
-    }
-
-    const repeats = Math.max(
-      1,
-      Math.floor(
-        (containerWidth - sideMarginPx * 2 + gapPx) / (unitWidth + gapPx),
-      ),
-    );
-
-    setLayout((current) =>
-      current.gapPx === gapPx &&
-      current.repeats === repeats &&
-      current.sideMarginPx === sideMarginPx
-        ? current
-        : { gapPx, repeats, sideMarginPx },
-    );
-  }, [minGapCh, minSideMarginCh]);
+    // All motifs share the same pitch, including the space between links.
+    const capacity = Math.floor(width / pitch);
+    setRepeats(Math.max(1, Math.min(24, capacity - (capacity % 2))));
+  }, []);
 
   useEffect(() => {
     updateLayout();
@@ -66,34 +34,27 @@ function AsciiDivider({ block, minGapCh = 2, minSideMarginCh = 1 }: Props) {
   }, [updateLayout]);
 
   return (
-    <div
-      className="modal-ascii-divider"
-      aria-hidden="true"
-      ref={containerRef}
-      style={{
-        columnGap: `${layout.gapPx}px`,
-        paddingInline: `${layout.sideMarginPx}px`,
-      }}
-    >
-      <span className="modal-ascii-divider-ch-measure" ref={chMeasureRef}>
-        0000000000
-      </span>
-      <pre className="modal-ascii-divider-measure" ref={measureRef}>
-        {block.map((line, lineIndex) => (
-          <span className="modal-ascii-divider-line" key={lineIndex}>
-            {line}
-          </span>
-        ))}
-      </pre>
-      {Array.from({ length: layout.repeats }, (_, index) => (
-        <pre className="modal-ascii-divider-unit" key={index}>
-          {block.map((line, lineIndex) => (
-            <span className="modal-ascii-divider-line" key={lineIndex}>
-              {line}
-            </span>
-          ))}
-        </pre>
-      ))}
+    <div className="modal-ascii-divider" aria-hidden="true" ref={containerRef}>
+      {Array.from({ length: repeats }, (_, index) => {
+        const accent =
+          index === 0 ||
+          index === repeats - 1 ||
+          Math.abs(index - (repeats - 1) / 2) <= 0.5;
+        return (
+          <pre
+            ref={index === 0 ? measureRef : undefined}
+            className="modal-ascii-divider-unit"
+            data-accent={accent || undefined}
+            key={index}
+          >
+            {block.map((line, lineIndex) => (
+              <span className="modal-ascii-divider-line" key={lineIndex}>
+                {line}
+              </span>
+            ))}
+          </pre>
+        );
+      })}
     </div>
   );
 }

@@ -93,8 +93,9 @@ test("phone modal ASCII decorations retain explicit row geometry after rotation"
 
     const result = await page.evaluate(() => {
       const inspect = (containerSelector: string, rowSelector: string) => {
-        return Array.from(document.querySelectorAll(containerSelector)).map(
-          (container) => {
+        return Array.from(document.querySelectorAll(containerSelector))
+          .filter((el) => el.getClientRects().length > 0)
+          .map((container) => {
             const rows = Array.from(container.querySelectorAll(rowSelector));
             const lineHeight = Number.parseFloat(
               getComputedStyle(container).lineHeight,
@@ -106,8 +107,7 @@ test("phone modal ASCII decorations retain explicit row geometry after rotation"
               rowHeights: rows.map((row) => row.getBoundingClientRect().height),
               rowCount: rows.length,
             };
-          },
-        );
+          });
       };
 
       return {
@@ -120,7 +120,10 @@ test("phone modal ASCII decorations retain explicit row geometry after rotation"
     });
 
     expect(result.titles.map(({ rowCount }) => rowCount)).toEqual([
-      7, 7, 7, 7, 10, 10, 10, 8, 8,
+      14,
+      14,
+      viewport.width < 740 ? 18 : 14,
+      14,
     ]);
     expect(result.brackets.map(({ rowCount }) => rowCount)).toEqual([9, 9]);
 

@@ -54,6 +54,8 @@ export interface AsciiImageProfile {
     saturation: number;
     /** Blends output color brightness toward processed glyph luminance. */
     toneMapStrength: number;
+    /** Maximum channel difference (0–255) when sharing a color across a row. */
+    runTolerance?: number;
   };
   quantization: {
     /** Characters ordered from visually lightest to visually densest. */
@@ -143,7 +145,7 @@ export const STATIC_ASCII_PROFILES = {
     },
   },
   tobifetchPortrait: {
-    id: "tobifetch-portrait-v2",
+    id: "tobifetch-portrait-v3",
     raster: {
       samplesPerAxis: 3,
       smoothingEnabled: true,
@@ -154,29 +156,30 @@ export const STATIC_ASCII_PROFILES = {
       threshold: 0.055,
     },
     tone: {
-      exposure: 1.3,
+      exposure: 1.32,
       gamma: 1.04,
-      contrast: 1.3,
+      contrast: 1.17,
       blackPointPercentile: 0.015,
       whitePointPercentile: 0.992,
       preBlurSigma: 0,
-      sharpenSigma: 6,
-      sharpenAmount: 0.62,
-      localContrastSigma: 3.1,
-      localContrastAmount: 0.26,
-      shadowLift: 0.105,
+      sharpenSigma: 1.35,
+      sharpenAmount: 0.6,
+      localContrastSigma: 5,
+      localContrastAmount: 0.6,
+      shadowLift: 0.13,
       shadowLiftThreshold: 0.36,
       shadowLiftSoftness: 0.21,
-      edgeBoost: 0.12,
+      edgeBoost: 0.06,
     },
     color: {
       saturation: 1.02,
-      toneMapStrength: 0.52,
+      toneMapStrength: 0.69,
+      runTolerance: 6,
     },
     quantization: {
       ramp: ASCII_DENSITY_RAMP,
       dither: "floyd-steinberg",
-      ditherStrength: 0.28,
+      ditherStrength: 0.16,
       serpentine: true,
     },
     structure: {

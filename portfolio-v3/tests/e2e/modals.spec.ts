@@ -16,8 +16,9 @@ async function wheelGesture(page: Page) {
 async function readModalAsciiRowGeometry(page: Page) {
   return page.evaluate(() => {
     const readGroups = (containerSelector: string, rowSelector: string) => {
-      return Array.from(document.querySelectorAll(containerSelector)).map(
-        (container) => {
+      return Array.from(document.querySelectorAll(containerSelector))
+        .filter((el) => el.getClientRects().length > 0)
+        .map((container) => {
           const rows = Array.from(container.querySelectorAll(rowSelector));
           const lineHeight = Number.parseFloat(
             getComputedStyle(container).lineHeight,
@@ -30,8 +31,7 @@ async function readModalAsciiRowGeometry(page: Page) {
             rowHeights: rows.map((row) => row.getBoundingClientRect().height),
             rowCount: rows.length,
           };
-        },
-      );
+        });
     };
 
     return {
@@ -100,6 +100,7 @@ test("modal ASCII decorations preserve explicit rows across responsive widths", 
   );
 
   for (const viewport of [
+    { height: 720, width: 320 },
     { height: 844, width: 390 },
     { height: 900, width: 1440 },
   ]) {
@@ -109,12 +110,120 @@ test("modal ASCII decorations preserve explicit rows across responsive widths", 
       window.dispatchEvent(new Event("orientationchange"));
     });
 
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     const geometry = await readModalAsciiRowGeometry(page);
 
-    expectExplicitAsciiRows(geometry.titles, [7, 7, 7, 7, 10, 10, 10, 8, 8]);
-    expectExplicitAsciiRows(geometry.dividers, [3, 3, 2, 2, 2, 2, 2, 2, 1, 1]);
+    const headers = await page
+      .locator(".modal-section-title-row")
+      .evaluateAll((rows) =>
+        rows.map((row) => {
+          const [left, title, right] = Array.from(row.children, (el) =>
+            el.getBoundingClientRect(),
+          );
+          const bounds = row.getBoundingClientRect();
+          return (
+            left.width > 0 &&
+            right.width > 0 &&
+            left.left >= bounds.left - 1 &&
+            left.right <= title.left &&
+            right.left >= title.right &&
+            right.right <= bounds.right + 1 &&
+            Math.abs(title.left + title.right - bounds.left - bounds.right) < 2
+          );
+        }),
+      );
+    expect(headers).toEqual([true, true, true, true]);
+
+    const borders = await page
+      .locator(".modal-section-header .modal-ascii-divider")
+      .evaluateAll((dividers) =>
+        dividers.map((divider) => {
+          const title =
+            divider.parentElement!.querySelector(".modal-ascii-title")!;
+          const face = Array.from(title.children).find(
+            (el) => el.getClientRects().length,
+          )!;
+          const palette = new Set(face.textContent);
+          const cell = getComputedStyle(face).fontSize;
+          const planets = divider.parentElement!.querySelectorAll(
+            ".modal-header-sprite",
+          );
+          const units = [
+            ...divider.querySelectorAll(".modal-ascii-divider-unit"),
+          ];
+          const accent = getComputedStyle(title).color;
+          return {
+            count: units.length,
+            sameGrid:
+              [...planets, units[0], face.firstElementChild!].every(
+                (el) => getComputedStyle(el).fontSize === cell,
+              ) &&
+              getComputedStyle(face.firstElementChild!, "::after").fontSize ===
+                cell,
+            fits: divider.scrollWidth <= divider.clientWidth,
+            matchesTitle: Array.from(units[0].textContent ?? "").every(
+              (g) => g === " " || palette.has(g),
+            ),
+            highlighted: units.flatMap((unit, i) =>
+              getComputedStyle(unit).color === accent ? [i] : [],
+            ),
+          };
+        }),
+      );
+    const count = borders[0].count;
+    expect(count).toBeGreaterThanOrEqual(6);
+    expect(count % 2).toBe(0);
+    expect(borders).toEqual(
+      Array(8).fill({
+        count,
+        sameGrid: true,
+        fits: true,
+        matchesTitle: true,
+        highlighted: [0, count / 2 - 1, count / 2, count - 1],
+      }),
+    );
+
+    expectExplicitAsciiRows(geometry.titles, [
+      14,
+      14,
+      viewport.width < 740 ? 18 : 14,
+      14,
+    ]);
+    const motifs = await page
+      .locator(
+        ".modal-section-header .modal-ascii-divider:first-child .modal-ascii-divider-unit:first-child",
+      )
+      .allTextContents();
+    expect(new Set(motifs).size).toBe(4);
+    expectExplicitAsciiRows(geometry.dividers, Array(10).fill(3));
     expectExplicitAsciiRows(geometry.brackets, [9, 9]);
   }
+});
+
+test("projected glyphs leave solid title cells clear", async ({ page }) => {
+  await page.goto("/");
+  const lines = page.locator(".modal-ascii-title-line");
+  await expect(lines.first()).toBeAttached();
+  const results = await lines.evaluateAll((rows) => {
+    let cells = 0;
+    let collisions = 0;
+    for (const row of rows) {
+      const depth = row.getAttribute("data-depth") ?? "";
+      for (let x = 0; x < depth.length; x++) {
+        if (depth[x] === " ") continue;
+        cells++;
+        if (row.textContent?.[x]?.trim()) collisions++;
+      }
+    }
+    return { cells, collisions };
+  });
+  expect(results.cells).toBeGreaterThan(0);
+  expect(results.collisions).toBe(0);
 });
 
 test("one wheel stream survives the closed-to-open modal handoff", async ({
@@ -254,7 +363,34 @@ test("modal document opens from scroll and supports section navigation", async (
   ).toHaveAttribute("data-ascii-profile", "modal-header-planet-v2");
   await expect(
     activePanel.locator(".modal-tobifetch-art").first(),
-  ).toHaveAttribute("data-ascii-profile", "tobifetch-portrait-v2");
+  ).toHaveAttribute("data-ascii-profile", "tobifetch-portrait-v3");
+  // The portrait is terminal output. Each row starts at column one and
+  // contains one character per terminal cell, including leading spaces.
+  const expectPortraitGrid = async () => {
+    const art = activePanel.locator(".modal-tobifetch-art").first();
+    await expect(art).toBeVisible();
+    await expect
+      .poll(() =>
+        art.evaluate((row) => {
+          const content = row.closest(".modal-terminal-line-content")!;
+          const probe = row
+            .closest(".modal-terminal-body")!
+            .querySelector(".modal-tobifetch-measure span")!;
+          const cell = probe.getBoundingClientRect().width / 24;
+          const box = row.getBoundingClientRect();
+          const line = content.getBoundingClientRect();
+          return (
+            Math.abs(box.left - line.left) < 0.1 &&
+            Math.abs(box.height - line.height) < 0.1 &&
+            Math.abs(box.width - (row.textContent ?? "").length * cell) < 1 &&
+            getComputedStyle(row.firstElementChild!).fontSize ===
+              getComputedStyle(content).fontSize
+          );
+        }),
+      )
+      .toBe(true);
+  };
+  await expectPortraitGrid();
   await expect(
     activePanel.locator(".modal-tobifetch-text-cyan", {
       hasText: "Hello dear reader!",
@@ -282,6 +418,7 @@ test("modal document opens from scroll and supports section navigation", async (
 
   await expect(stackedInfoLines.first()).toBeVisible();
   await expect(firstArtLine).toBeVisible();
+  await expectPortraitGrid();
   const verticalGap = await activePanel.evaluate((panel) => {
     const infoLines = Array.from(
       panel.querySelectorAll(".modal-terminal-line-tobifetch-stacked-info"),

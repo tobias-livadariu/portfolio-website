@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "link-preview": "node scripts/generate-link-preview.mjs",
+    "modal-headers": "node scripts/generate-modal-headers.mjs",
     "modal-posters": "node scripts/generate-modal-scene-posters.mjs",
     "pdf-layer-styles": "node scripts/extract-pdf-layer-styles.mjs",
     "planet-spritesheets": "node scripts/repack-planet-spritesheets.mjs",

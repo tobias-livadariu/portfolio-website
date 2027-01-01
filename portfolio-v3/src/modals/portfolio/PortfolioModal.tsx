@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { modalDividers } from "../components/ascii-divider-pattern";
 import AsciiDivider from "../components/AsciiDivider";
 import ModalHeader from "../components/ModalHeader";
 import Terminal from "../components/Terminal";
@@ -10,8 +11,6 @@ import {
 } from "../components/terminal-outputs";
 import { IDEANOTION_STORY, SHOPIFY_STORY } from "./portfolio-stories";
 import {
-  PORTFOLIO_ASCII_TITLE_PIECES,
-  PORTFOLIO_DIVIDER,
   PORTFOLIO_SPRITE,
   PORTFOLIO_TERMINAL_CONTEXT,
 } from "./portfolio.constants";
@@ -142,12 +141,9 @@ function PortfolioModal() {
     <article className="modal-section-content">
       <ModalSceneCanvas />
       <ModalHeader
-        dividerBlock={PORTFOLIO_DIVIDER}
+        title="portfolio"
         leftSprite={PORTFOLIO_LEFT_SPRITE}
         rightSprite={PORTFOLIO_RIGHT_SPRITE}
-        titleGapFirstCh={1}
-        titleGapSecondCh={-4}
-        titlePieces={PORTFOLIO_ASCII_TITLE_PIECES}
       />
 
       <IncomingSection />
@@ -166,7 +162,7 @@ function PortfolioModal() {
         ]}
       />
 
-      <AsciiDivider block={PORTFOLIO_DIVIDER} />
+      <AsciiDivider block={modalDividers.portfolio} />
 
       <Terminal
         context={ideaNotionContext}
@@ -182,7 +178,7 @@ function PortfolioModal() {
         ]}
       />
 
-      <AsciiDivider block={PORTFOLIO_DIVIDER} />
+      <AsciiDivider block={modalDividers.portfolio} />
 
       <Terminal
         context={personalContext}

@@ -702,11 +702,36 @@ function contourGlyph(
   return profile.structure.forwardSlashGlyph;
 }
 
+// Compare with the first cell in a run so a gradual gradient can't drift.
+// The glyphs still come from the full-resolution tone field.
+function rowColor(tolerance = 0) {
+  if (!tolerance) return colorString;
+  let r = 0,
+    g = 0,
+    b = 0;
+  let color = "";
+  return (red: number, green: number, blue: number) => {
+    if (
+      !color ||
+      Math.abs(r - red) > tolerance ||
+      Math.abs(g - green) > tolerance ||
+      Math.abs(b - blue) > tolerance
+    ) {
+      r = red;
+      g = green;
+      b = blue;
+      color = colorString(r, g, b);
+    }
+    return color;
+  };
+}
+
 function processedColor(
   sampled: SampledFrame,
   tone: ToneFrame,
   index: number,
   profile: AsciiImageProfile,
+  encode: typeof colorString,
 ) {
   let red = clampUnit(sampled.red[index] * profile.tone.exposure);
   let green = clampUnit(sampled.green[index] * profile.tone.exposure);
@@ -723,7 +748,7 @@ function processedColor(
   const adjustedTone = perceptualLuminance(red, green, blue);
   const scale = targetTone / Math.max(1 / 255, adjustedTone);
 
-  return colorString(
+  return encode(
     clampUnit(red * scale) * 255,
     clampUnit(green * scale) * 255,
     clampUnit(blue * scale) * 255,
@@ -746,8 +771,9 @@ function sampledFrameToAscii(
   );
   const ramp = Array.from(profile.quantization.ramp);
 
-  return Array.from({ length: rows }, (_, row) =>
-    Array.from({ length: columns }, (_, column) => {
+  return Array.from({ length: rows }, (_, row) => {
+    const encode = rowColor(profile.color.runTolerance);
+    return Array.from({ length: columns }, (_, column) => {
       const index = row * columns + column;
       const rampIndex = quantized[index];
 
@@ -765,10 +791,10 @@ function sampledFrameToAscii(
         char: useContour
           ? contourGlyph(tone.gradientX[index], tone.gradientY[index], profile)
           : (ramp[rampIndex] ?? ramp.at(-1) ?? " "),
-        color: processedColor(sampled, tone, index, profile),
+        color: processedColor(sampled, tone, index, profile, encode),
       };
-    }),
-  );
+    });
+  });
 }
 
 /** Intrinsic pixel size of an image, for deriving an ASCII grid's shape. */

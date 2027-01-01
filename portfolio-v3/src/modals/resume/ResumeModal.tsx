@@ -5,8 +5,6 @@ import Terminal from "../components/Terminal";
 import { useModalController } from "../modal-context-core";
 import preloadResumePdfViewer from "./preload-resume-pdf-viewer";
 import {
-  RESUME_ASCII_TITLE_PIECES,
-  RESUME_DIVIDER,
   RESUME_DRIVE_ID,
   RESUME_SPRITE,
   RESUME_TERMINAL_CONTEXT,
@@ -103,12 +101,9 @@ function ResumeModal() {
   return (
     <article className="modal-section-content">
       <ModalHeader
-        dividerBlock={RESUME_DIVIDER}
+        title="resume"
         leftSprite={RESUME_LEFT_SPRITE}
         rightSprite={RESUME_RIGHT_SPRITE}
-        titleGapFirstCh={3}
-        titleGapSecondCh={1}
-        titlePieces={RESUME_ASCII_TITLE_PIECES}
       />
 
       <Terminal

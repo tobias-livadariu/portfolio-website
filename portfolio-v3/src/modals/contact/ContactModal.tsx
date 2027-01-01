@@ -1,12 +1,7 @@
 import { memo } from "react";
 import ModalHeader from "../components/ModalHeader";
 import Terminal from "../components/Terminal";
-import {
-  CONTACT_ASCII_TITLE_PIECES,
-  CONTACT_DIVIDER,
-  CONTACT_SPRITE,
-  CONTACT_TERMINAL_CONTEXT,
-} from "./contact.constants";
+import { CONTACT_SPRITE, CONTACT_TERMINAL_CONTEXT } from "./contact.constants";
 
 const CONTACT_LEFT_SPRITE = {
   ...CONTACT_SPRITE,
@@ -75,10 +70,7 @@ function ContactOpenPanel() {
           );
         })}
       </div>
-      <div
-        aria-label="I am easiest to reach by email. Open to software engineering internships, project conversations, and direct technical feedback."
-        className="modal-contact-note-panel"
-      >
+      <div className="modal-contact-note-panel">
         <pre className="modal-contact-note-bracket" aria-hidden="true">
           {CONTACT_NOTE_BRACKET.map((line, lineIndex) => (
             <span className="modal-contact-note-bracket-line" key={lineIndex}>
@@ -87,11 +79,11 @@ function ContactOpenPanel() {
           ))}
         </pre>
         <div className="modal-contact-note-copy">
-          <span>I am easiest to reach by email.</span>
+          <span>Email is the best way to reach me.</span>
           <div className="modal-contact-note-copy-subspans">
-            <span>Open to software engineering internships,</span>
-            <span>project conversations,</span>
-            <span>and direct technical feedback.</span>
+            <span>I'm open to software engineering internships.</span>
+            <span>I'd also love to hear about your projects</span>
+            <span>or get feedback on mine.</span>
           </div>
         </div>
         <pre
@@ -113,10 +105,9 @@ function ContactModal() {
   return (
     <article className="modal-section-content">
       <ModalHeader
-        dividerBlock={CONTACT_DIVIDER}
+        title="contact"
         leftSprite={CONTACT_LEFT_SPRITE}
         rightSprite={CONTACT_RIGHT_SPRITE}
-        titlePieces={CONTACT_ASCII_TITLE_PIECES}
       />
 
       <Terminal
